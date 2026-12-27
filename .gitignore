@@ -53,6 +53,7 @@ desktop.ini
 /packaging/build/
 /packaging/dist/
 /packaging/*.spec
+/packaging/installer-build.log
 /IndexTTS 2.5.exe
 
 # Local scratch archive (screenshots, old backups, one-off scripts)

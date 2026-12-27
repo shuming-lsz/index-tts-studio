@@ -1,7 +1,7 @@
 # IndexTTS Studio 开发说明
 
 本仓库是在上游 [index-tts](https://github.com/index-tts/index-tts) 之上维护的本地分支，分支名 `studio`。
-基线：`d9e41aa`（上游 main）；本地定制从 `ade7463` 开始；重构在 `9ed349d`。
+基线：`d9e41aa`（上游 main）；本地定制从 `ade7463` 开始；重构在 `9ed349d`；启动器加固在 `6f3b892`。
 
 ## 目录结构
 
@@ -16,12 +16,21 @@ studio/
 packaging/
   tts_window.py           原生窗口启动器（被冻结进 exe，必须自包含）
   build.ps1               可复现的 PyInstaller 构建脚本
+  build_installer.ps1     查找 ISCC 并编译 installer.iss
+  installer.iss           离线安装包脚本（Inno Setup 6.7+）
   version_info.txt        exe 版本资源（0.1.0）
+  model_manifest.json     20 个模型文件的 size + SHA-256
+  ChineseSimplified.isl   安装向导简体中文翻译
   app.ico / app-icon.png  图标
 docs/studio/              使用说明、接口文档、本文档
 scripts/
   test.cmd                一键测试入口
   dev_server.py           控制台模式启动器（start-webui.cmd 调用，同样自动找路径/端口）
+  env_check.py|cmd        环境自检（CUDA/显存/模型/WebView2）
+  verify_models.py        按 manifest 校验模型（--hash 做 SHA-256）
+  download_models.py      模型缺失/损坏时重下（HF 断点续传 + 校验）
+  generate_model_manifest.py  从 checkpoints/ 重建 manifest
+  finalize_install.py     安装后重写 .venv 的 Python 路径（Inno [Run] 调用）
 tests/studio/             不加载模型的自动化测试
 data/                     ★ 运行数据（gitignore）
   studio-settings.json   输出设置
@@ -29,7 +38,12 @@ data/                     ★ 运行数据（gitignore）
   outputs/               输出、预设、临时文件
   logs/                  launcher.log、webui-window.log
   webview2/              WebView2 配置/缓存/主题本地状态
-runtime/bin/ffmpeg.exe     ★ 随附 ffmpeg（gitignore，148 MB）
+runtime/
+  python/                 ★ 随附 CPython 3.11.13 基础运行时（gitignore，74 MB）
+  bin/ffmpeg.exe          ★ 随附 ffmpeg（gitignore，148 MB）
+checkpoints/              ★ 模型（gitignore，6.76 GB；缺可选 qwen）
+.venv/                    ★ 虚拟环境（gitignore，8.3 GB），home 指向 runtime/python
+dist/                     ★ 构建产物（gitignore）
 dev-artifacts/            ★ 本地归档（gitignore）：旧截图、旧 exe 备份、一次性脚本
 ```
 
@@ -78,18 +92,28 @@ cd /d D:\IndexTTS
 
 # 重打启动器 exe（需要 packaging\.buildenv；产物覆盖根目录 IndexTTS 2.5.exe）
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
+
+# 重打离线安装包（需要 Inno Setup 6.7+；产物 dist\IndexTTS-Studio-Setup-0.1.0.exe）
+# 未装时：winget install --id JRSoftware.InnoSetup --exact
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1
+
+# 环境自检 / 模型校验 / 修复
+scripts\env_check.cmd
+.venv\Scripts\python.exe scripts\verify_models.py --hash
+.venv\Scripts\python.exe scripts\download_models.py
 ```
 
 测试依赖 pytest 9（已装在 `.venv`；`requirements-dev.txt` 有记录）：`uv pip install --python .venv\Scripts\python.exe pytest`。
 
-## 测试范围（tests/studio，34 项）
+## 测试范围（tests/studio，38 项）
 
 - `test_paths.py`：数据目录默认值、环境变量覆盖、目录创建。
 - `test_output.py`：设置读写、相对目录解析、唯一文件名、WAV 导出、ffmpeg 查找顺序。
 - `test_api.py`：健康检查、鉴权、API Key 管理（仅本机）、TTS 参数校验与成功路径（FakeTTS）、向量解析、输出设置。
 - `test_voice.py`：素材入库、去重、排序、删除（合成音频实际跑启发式分析）。
 - `test_launcher.py`：find_root、data 目录对齐、忙端口自动跳过、health 探针、已有实例识别、源码静态检查。
-- `test_static_wiring.py`：webui 接入编译检查、UI 资源位置。
+- `test_static_wiring.py`：webui 接入编译检查、UI 资源位置、安装包脚本静态检查。
+- `test_model_manifest.py`：manifest 结构、大小/SHA-256 校验逻辑、finalize_install 重写 venv home。
 
 全部使用 `tmp_path`，不会往真实 `data/` 写东西。
 
@@ -97,5 +121,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
 
 - [x] 第 1 步：`studio/` 包、数据目录、git 基线（`ade7463`）、测试。
 - [x] 第 2 步：启动器加固 + 路径独立 + 随附 ffmpeg + exe 版本信息 + 构建脚本。
-- [ ] 第 3 步：安装包 / 模型下载 / 卸载。
+- [x] 第 3 步：离线安装包 / 模型校验与修复 / 卸载保留数据（本机安装到新目录验证；尚未在第二台电脑或虚拟机验证）。
 - [ ] 第 4 步：异步任务 API、批量与历史、Key 哈希、限流。
+
+## 第 3 步：离线安装包（Inno Setup）
+
+- 产物：`dist\IndexTTS-Studio-Setup-0.1.0.exe`。`PrivilegesRequired=lowest`，默认 `%LOCALAPPDATA%\Programs\IndexTTS-Studio`，不需要管理员权限，可改路径；开始菜单/可选桌面图标/卸载入口。
+- 安装包内容：源码（webui.py、studio/、indextts/、tools/、backends/、examples/、tests/studio、docs/studio、scripts/）+ 预编译启动器 `IndexTTS 2.5.exe` + `.venv` + `runtime\python` + `runtime\bin\ffmpeg.exe` + `checkpoints/` + docs。**不含** `data/`、`dev-artifacts/`、`.git`、`.buildenv`、`.github`。
+- `data/` 不属于 `[Files]`，Inno 卸载只删除安装器放进去的文件，所以音色档案、设置、Key、输出、日志都会留在 `<安装目录>\data`。要彻底删就手动删 data。升级安装 `UsePreviousAppDir=yes`。
+- 安装时 [Code] 检查 WebView2 Runtime 注册表；缺失时（非静默）提示用户并可选择继续。系统要求 Win10+/x64（`MinVersion=10.0`, `ArchitecturesAllowed=x64compatible`）。Inno 自带磁盘空间检查。
+- **可迁移 venv**：Windows venv 的 `pyvenv.cfg` 里 home 是绝对路径。`runtime\python` 是 uv 管理的那份 CPython 3.11.13 的副本（74MB），当前 `.venv\pyvenv.cfg` 的 home 已改指它。安装后 [Run] 用 `runtime\python\python.exe scripts\finalize_install.py` 把 `{app}\.venv\pyvenv.cfg` 的 `home` 改成安装目录的 `runtime\python`，并删除指向构建机的 `_editable_impl_indextts.pth`。不要跳过这一步。
+- 安装包模型全部随附，**不需要联网下载**。`packaging\model_manifest.json` 记录 20 个 checkpoint 文件的 size+sha256（`scripts\generate_model_manifest.py` 生成）；`scripts\verify_models.py --hash` 可复核。`scripts\download_models.py` 是可选修复：缺失时用 huggingface_hub 的 `snapshot_download`（断点续传/tqdm 进度）拉主模型，再调用上游 `ensure_models_available` 补 `hf_cache`，最后按 manifest 验证 SHA-256。默认 HF_ENDPOINT 用 hf-mirror。
+- **减小体积**：删除了 `wheels\torch-2.8.0+cu128...whl`（3.3GB，torch 已安装），将不完整且低显存用不到的 `checkpoints\qwen0.6bemo4-merge`（47.7MB，只有 .incomplete）移到 `dev-artifacts\optional-models\`；`wheels` 的两个下载脚本移到 `dev-artifacts\wheels-scripts\`。安装 payload 约 15.5GB。
+- `packaging\installer.iss` 用 `Compression=none` + `DiskSpanning=yes` + `DiskSliceSize=max`：离线 payload 超过 4.2GB，Inno 单 exe 不支持，所以产出 `dist\IndexTTS-Studio-Setup-0.1.0.exe`（约 7MB）+ 同目录 `IndexTTS-Studio-Setup-0.1.0-1.bin`（约 15.7GB）；**两个文件必须放在同一个文件夹一起用**。试过 `lzma2/fast`（约 3MB/s）和 `zip/1`（约 19MB/s）都太慢，为构建速度选择不压缩；要更小可改回 `Compression=zip/1` 重打（十几分钟）。
+- 首次构建前 Inno 安装位置：`winget install --id JRSoftware.InnoSetup --exact`，ISCC 在 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`。
+- 构建日志在 `packaging\installer-build.log`（gitignore）；`dist\SHA256SUMS.txt` 记录 exe 与 bin 的 SHA-256。
+- 安装包**没有代码签名**：SmartScreen 可能会提示“未知发布者”；以后可以买证书签名。
+
+### 第 3 步验证（2026-12-27，本机）
+
+- `ISCC` 编译 `installer.iss` 成功（168.6 秒）；产物 exe 7,076,333 字节 + bin 16,458,502,198 字节。
+- 静默安装到全新目录 `D:\IndexTTS-Studio-InstallTest`（exit 0）：15.34GB / 50,388 文件，包含 `IndexTTS 2.5.exe`；`pyvenv.cfg` 的 home 已变成安装目录的 `runtime\python`，`_editable_impl_indextts.pth` 已删除，`data/` 在首次启动前不存在。
+- 在安装目录运行 `scripts\test.cmd`：38 passed（24.6 秒，走安装后的 `.venv` 与 runtime Python）；`scripts\env_check.py` 通过：torch 2.8.0+cu128、CUDA true、RTX 4060 Laptop 8GB、20 个模型大小齐全、WebView2 已安装。
+- 安装后的 exe 启动成功；`/api/v1/health` ok；真实 TTS 4.01 秒生成 1.87 秒音频，输出落在安装目录的 `data\outputs`；关闭窗口后 7860 释放、进程清空。
+- 卸载（`unins000.exe /VERYSILENT`）exit 0：程序文件、开始菜单快捷方式和卸载注册表项都删掉，`data\outputs` 中的测试音频与 `data\logs` 保留。因为测试跑过，卸载后可能留下 `.pytest_cache`、空的 `prompts` 和 `packaging\__pycache__` 缓存，可手删。
+- 局限：没有第二台干净 Windows 机器/VM 做“真冷启动”验证；本次是把整套环境安装到本机另一条纯 ASCII 路径，并确认 `.venv` 使用随附的 runtime Python，排除了对构建目录的依赖。

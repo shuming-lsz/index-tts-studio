@@ -26,3 +26,14 @@ def test_studio_ui_assets_live_inside_package():
 def test_old_top_level_modules_were_removed():
     for name in ("studio_api.py", "studio_voice.py", "studio_output.py"):
         assert not (ROOT / name).exists(), name
+
+def test_installer_script_is_offline_per_user_and_keeps_data():
+    text = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8-sig")
+    assert "PrivilegesRequired=lowest" in text
+    assert "Source: \"..\\data" not in text
+    assert "Source: \"..\\dev-artifacts" not in text
+    assert "finalize_install.py" in text
+    assert "checkpoints\\*" in text
+    assert "runtime\\*" in text
+    assert "env_check.cmd" in text
+    assert 'Source: "..\\IndexTTS 2.5.exe"' in text
