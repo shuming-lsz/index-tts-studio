@@ -16,8 +16,13 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
 sys.path.append(os.path.join(current_dir, "indextts"))
 
-import studio_output as studio_out
-import studio_voice
+from studio import output as studio_out
+from studio import paths as studio_paths
+from studio import voice as studio_voice
+
+# All user data (settings, API keys, presets, generated audio) lives in one
+# configurable data directory instead of sitting next to the source files.
+STUDIO_DATA_DIR = studio_paths.ensure_data_layout(current_dir)
 
 import argparse
 parser = argparse.ArgumentParser(
@@ -102,6 +107,11 @@ IS_V25 = cmd_args.version == "2.5"
 import gradio as gr
 from indextts.utils.examples_downloader import ensure_examples_available
 from indextts.utils.presets import list_presets, save_preset, load_preset, delete_preset, get_presets_dir, safe_preset_name
+import indextts.utils.presets as _preset_store
+
+# Upstream presets default to <repo>/outputs/presets; Studio keeps runtime data
+# under STUDIO_DATA_DIR instead (see studio/paths.py).
+_preset_store.PRESETS_DIRNAME = os.path.join(str(STUDIO_DATA_DIR), "outputs", "presets")
 from tools.i18n.i18n import I18nAuto
 
 if IS_V25:
@@ -178,7 +188,7 @@ EMO_CHOICES_ALL = [i18n("与音色参考音频相同"),
 EMO_CHOICES_OFFICIAL = EMO_CHOICES_ALL[:-1]  # skip experimental features
 EMO_CHOICES_EXPERIMENTAL = EMO_CHOICES_ALL if LOAD_QWEN_EMO else EMO_CHOICES_OFFICIAL
 
-os.makedirs("outputs/tasks",exist_ok=True)
+os.makedirs(os.path.join(STUDIO_DATA_DIR, "outputs", "tasks"), exist_ok=True)
 os.makedirs("prompts",exist_ok=True)
 
 MAX_LENGTH_TO_USE_SPEED = 70
@@ -668,10 +678,10 @@ def gen_single(emo_control_method,prompt, text,
                custom_output_dir="",
                 *args, progress=gr.Progress()):
     try:
-        final_output_path = studio_out.make_output_path(current_dir, custom_output_dir, output_format)
+        final_output_path = studio_out.make_output_path(STUDIO_DATA_DIR, custom_output_dir, output_format)
     except Exception as exc:
         raise gr.Error("输出设置错误：" + str(exc))
-    output_path = os.path.join(current_dir, "outputs", "gradio_tmp", "_gradio_raw_" + str(time.time_ns()) + ".wav")
+    output_path = os.path.join(STUDIO_DATA_DIR, "outputs", "gradio_tmp", "_gradio_raw_" + str(time.time_ns()) + ".wav")
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     # set gradio progress
     tts.gr_progress = progress
@@ -741,8 +751,8 @@ def gen_single(emo_control_method,prompt, text,
 
 def save_default_output_settings(output_dir, output_format):
     try:
-        saved = studio_out.save_settings(current_dir, output_dir, output_format)
-        resolved = studio_out.resolve_output_dir(current_dir)
+        saved = studio_out.save_settings(STUDIO_DATA_DIR, output_dir, output_format)
+        resolved = studio_out.resolve_output_dir(STUDIO_DATA_DIR)
         return "已保存默认输出设置：" + str(resolved) + " · " + saved["default_output_format"]
     except Exception as exc:
         return "保存失败：" + html.escape(str(exc))
@@ -935,10 +945,13 @@ def create_experimental_warning_message():
     return create_warning_message(i18n('提示：此功能为实验版，结果尚不稳定，我们正在持续优化中。'))
 
 model_label = "2.5" if IS_V25 else "2"
-with open(os.path.join(current_dir, "studio-ui.js"), encoding="utf-8") as script_file:
+with open(os.path.join(current_dir, "studio", "ui", "studio-ui.js"), encoding="utf-8") as script_file:
     studio_ui_script = script_file.read()
 with gr.Blocks(
     title=f"IndexTTS {model_label} · 本地声音工作室",
+    # Avoid Gradio analytics (and its theme comparison bug with string fonts)
+    # when the app is started directly instead of through the launcher.
+    analytics_enabled=False,
     theme=gr.themes.Base(
         primary_hue=gr.themes.colors.violet,
         secondary_hue=gr.themes.colors.indigo,
@@ -948,7 +961,7 @@ with gr.Blocks(
         font_mono=["Cascadia Code", "Consolas", "monospace"],
     ),
     head=f"<script>{studio_ui_script}</script>",
-    css_paths=[os.path.join(current_dir, "studio-ui.css")],
+    css_paths=[os.path.join(current_dir, "studio", "ui", "studio-ui.css")],
 ) as demo:
     mutex = threading.Lock()
     previous_preset = gr.Textbox(visible=False)
@@ -1124,7 +1137,7 @@ with gr.Blocks(
                         with gr.Row(visible=False) as emo_weight_group:
                             emo_weight = gr.Slider(label=i18n("情感权重"), minimum=0.0, maximum=1.0, value=0.65, step=0.01)
 
-                    _studio_out_settings = studio_out.load_settings(current_dir)
+                    _studio_out_settings = studio_out.load_settings(STUDIO_DATA_DIR)
                     with gr.Accordion("输出设置", open=False, elem_classes=["studio-setting"]):
                         with gr.Column():
                             output_format = gr.Dropdown(
@@ -1774,7 +1787,7 @@ if __name__ == "__main__":
         prevent_thread_lock=True,
     )
     try:
-        from studio_api import register_studio_api
+        from studio.api import register_studio_api
         register_studio_api(studio_app, tts, current_dir, host=cmd_args.host)
     except Exception:
         import traceback

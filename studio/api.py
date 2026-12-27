@@ -18,8 +18,9 @@ import wave
 from pathlib import Path
 from urllib.parse import quote
 
-import studio_output
-import studio_voice
+from . import output as studio_output
+from . import voice as studio_voice
+from .paths import data_root
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -399,7 +400,7 @@ open("output.wav", "wb").write(r.content)</pre>
 <pre>Authorization: Bearer &lt;你的 Key&gt;
 # 或
 X-API-Key: &lt;你的 Key&gt;</pre>
-<p>Key 保存在本机的 <code>api-keys.json</code>（明文）。管理台的 Key 操作只接受本机 <code>127.0.0.1</code> 访问。环境变量 <code>INDEXTTS_API_KEY</code> 仍可继续使用，并在管理台裏显示为已生效。</p>
+<p>Key 保存在本机的 <code>data/api-keys.json</code>（明文）。管理台的 Key 操作只接受本机 <code>127.0.0.1</code> 访问。环境变量 <code>INDEXTTS_API_KEY</code> 仍可继续使用，并在管理台裏显示为已生效。</p>
 <p class="warn">如果要把 WebUI/API 暴露到局域网：给 <code>--host</code> 设 <code>0.0.0.0</code>，并在管理台添加 Key、打开鉴权（或设置 INDEXTTS_API_KEY）。WebUI 页面也会对同一网络开放，请只在可信网络下使用。</p>
 
 <h2>多个参考音频</h2>
@@ -509,12 +510,12 @@ audio{width:100%;margin-top:12px;display:none}
     <table id="keysTable"><thead><tr><th>名称</th><th>Key</th><th>状态</th><th>使用次数</th><th>最近使用</th><th>操作</th></tr></thead>
     <tbody id="keysBody"><tr><td colspan="6" style="color:var(--muted)">正在读取 Key 列表…</td></tr></tbody></table>
   </div>
-  <p class="note">Key 以明文保存在本机 <code>api-keys.json</code>。停用或删除后，该 Key 立即失效。环境变量 <code>INDEXTTS_API_KEY</code> 若已设置也会生效（不在此列表中）。</p>
+  <p class="note">Key 以明文保存在本机 <code>data/api-keys.json</code>。停用或删除后，该 Key 立即失效。环境变量 <code>INDEXTTS_API_KEY</code> 若已设置也会生效（不在此列表中）。</p>
 </section>
 <section class="panel">
   <h2>输出设置</h2>
   <div class="row" style="margin-top:12px;align-items:flex-end">
-    <div class="field" style="flex:2"><label for="defOutDir">默认输出文件夹</label><input id="defOutDir" placeholder="例如 outputs 或 D:/AI工具/index-tts/outputs"></div>
+    <div class="field" style="flex:2"><label for="defOutDir">默认输出文件夹</label><input id="defOutDir" placeholder="例如 outputs 或 D:/我的声音"></div>
     <div class="field"><label for="defOutFmt">默认输出格式</label><select id="defOutFmt"><option value="wav">WAV · 无损</option><option value="mp3">MP3 · 192 kbps</option><option value="flac">FLAC · 无损压缩</option></select></div>
     <button type="button" class="primary" id="saveOutBtn">保存默认输出设置</button>
   </div>
@@ -721,8 +722,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         return
     _REGISTERED = True
     root = Path(root)
-    _KEY_STORE_PATH = root / "api-keys.json"
-    tmp_root = root / "outputs" / "api_tmp"
+    studio_data = data_root(root)
+    studio_data.mkdir(parents=True, exist_ok=True)
+    _KEY_STORE_PATH = studio_data / "api-keys.json"
+    tmp_root = studio_data / "outputs" / "api_tmp"
     tmp_root.mkdir(parents=True, exist_ok=True)
 
     # Serialize all generation calls, including the WebUI's own gen_single.
@@ -895,7 +898,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
     @app.get("/api/v1/admin/output-settings")
     def get_output_settings(request: Request) -> dict:
         _require_admin(request)
-        return studio_output.describe_settings(root)
+        return studio_output.describe_settings(studio_data)
 
     @app.post("/api/v1/admin/output-settings")
     def set_output_settings(request: Request,
@@ -903,10 +906,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                             default_output_format: str = Form(...)) -> dict:
         _require_admin(request)
         try:
-            studio_output.save_settings(root, default_output_dir, default_output_format)
+            studio_output.save_settings(studio_data, default_output_dir, default_output_format)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-        result = studio_output.describe_settings(root)
+        result = studio_output.describe_settings(studio_data)
         result["ok"] = True
         return result
 
@@ -953,13 +956,13 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             raise HTTPException(status_code=422, detail="top_p / temperature / num_beams 参数超出范围。")
 
 
-        settings = studio_output.load_settings(root)
+        settings = studio_output.load_settings(studio_data)
         try:
             fmt = studio_output.normalize_format(output_format or settings.get("default_output_format", "wav"))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         try:
-            final_path = studio_output.make_output_path(root, output_dir, fmt)
+            final_path = studio_output.make_output_path(studio_data, output_dir, fmt)
         except Exception as exc:
             raise HTTPException(status_code=422, detail="输出文件夹无效：" + str(exc))
 
