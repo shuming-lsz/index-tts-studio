@@ -36,3 +36,24 @@ desktop.ini
 
 .claude
 .memsearch
+
+# --- IndexTTS Studio local customizations ---
+# Runtime data / secrets
+/data/
+/logs/
+/outputs/
+/api-keys.json
+/studio-settings.json
+
+# Local build caches, downloaded wheels and binaries
+/wheels/
+/checkpoints/
+/packaging/.buildenv/
+/packaging/build/
+/packaging/dist/
+/packaging/*.spec
+/IndexTTS 2.5.exe
+
+# Local scratch archive (screenshots, old backups, one-off scripts)
+/dev-artifacts/
+.pytest_cache/

@@ -1,0 +1,158 @@
+(() => {
+  const preferenceKey = "indextts.display-theme";
+  const voicePreferenceKey = "indextts.last-voice-preset";
+  window.indexTTSVoicePreference = {
+    read() {
+      try {
+        return localStorage.getItem(voicePreferenceKey) ?? "";
+      } catch {
+        return "";
+      }
+    },
+    write(name) {
+      try {
+        if (name) localStorage.setItem(voicePreferenceKey, name);
+      } catch {
+        // Presets can still be selected without browser storage.
+      }
+      return [];
+    },
+  };
+  const url = new URL(location.href);
+  try {
+    const requestedTheme = url.searchParams.get("__theme");
+    const savedTheme = localStorage.getItem(preferenceKey);
+    if (["light", "dark"].includes(requestedTheme)) {
+      if (savedTheme !== requestedTheme) localStorage.setItem(preferenceKey, requestedTheme);
+    } else if (requestedTheme === "system") {
+      localStorage.removeItem(preferenceKey);
+    } else if (!requestedTheme && ["light", "dark"].includes(savedTheme)) {
+      url.searchParams.set("__theme", savedTheme);
+      location.replace(url.href);
+      return;
+    }
+  } catch {
+    // Gradio's URL-based display setting is still available without storage.
+  }
+
+  const translations = new Map([
+    ["☀︎ Light", "浅色"],
+    ["⏾ Dark", "深色"],
+    ["🖥︎ System", "跟随系统"],
+    ["Progressive Web App is not enabled for this app. To enable it, start your Gradio app with",
+      "当前应用未启用渐进式 Web 应用。若需启用，请在启动 Gradio 应用时使用"],
+    ["You can install this app as a Progressive Web App on your device. Visit",
+      "你可以将此应用安装为设备上的渐进式 Web 应用。请访问"],
+    ["and click the install button in the URL address bar of your browser.", "，然后点击浏览器地址栏里的安装按钮。"],
+    ["Screen Studio", "屏幕录制"],
+    ["beta", "测试版"],
+    ["Screen Studio allows you to record your screen and generates a video of your app with automatically adding zoom in and zoom out effects as well as trimming the video to remove the prediction time.",
+      "录制应用操作，并自动为视频添加缩放效果、剪掉等待生成的片段。"],
+    ["Start recording by clicking the", "点击下方的"],
+    ["Start Recording", "开始录制"],
+    ["button below and then sharing the current browser tab of your Gradio demo. Use your app as you would normally to generate a prediction.",
+      "，在浏览器中共享当前标签页，然后照常操作应用并生成语音。"],
+    ["Stop recording by clicking the", "录制完成后，点击页面底部的"],
+    ["Stop Recording", "停止录制"],
+    ["button in the footer of the demo.", "。"],
+    ["Include automatic zoom in/out", "自动添加缩放效果"],
+    ["Include automatic video trimming", "自动剪掉等待片段"],
+    ["Language", "语言"],
+    [".", "。"],
+  ]);
+
+  const originalText = new WeakMap();
+  function localize(container, chinese) {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const original = originalText.get(node) ?? node.textContent;
+      const translation = translations.get(original.trim().replace(/\s+/g, " "));
+      if (translation === undefined) continue;
+      originalText.set(node, original);
+      const value = chinese ? translation : original;
+      if (node.textContent !== value) node.textContent = value;
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest("#studio-settings-button")) {
+      document.querySelector("gradio-app footer button.settings")?.click();
+    }
+    const themeButton = target.closest(".theme-buttons .theme-button");
+    if (!themeButton?.dataset.studioTheme) return;
+    try {
+      if (themeButton.dataset.studioTheme === "system") {
+        localStorage.removeItem(preferenceKey);
+      } else {
+        localStorage.setItem(preferenceKey, themeButton.dataset.studioTheme);
+      }
+    } catch {
+      // The original settings button will handle the change.
+    }
+  }, true);
+
+  function collapseExtraSettings(panel, chinese) {
+    const recording = panel.querySelector(".record-button")?.closest(".banner-wrap");
+    const pwa = recording?.previousElementSibling;
+    if (!pwa?.classList.contains("banner-wrap")) return;
+
+    let more = panel.querySelector(".studio-more-settings");
+    if (!more) {
+      more = document.createElement("details");
+      more.className = "studio-more-settings";
+      more.append(document.createElement("summary"));
+      pwa.classList.add("studio-extra-setting");
+      recording.classList.add("studio-extra-setting");
+      panel.insertBefore(more, pwa);
+    }
+    more.firstElementChild.textContent = chinese ? "更多设置" : "More settings";
+  }
+
+  function connectSettings() {
+    const app = document.querySelector("gradio-app");
+    if (!app) return;
+
+    let activePanel;
+    let activeLocale;
+    function syncSettings() {
+      const locale = document.documentElement.lang;
+      const chinese = /^zh(?:-|$)/i.test(locale);
+      const themeOptions = app.querySelector(".theme-buttons");
+      const panel = themeOptions?.closest(".api-docs-wrap")
+        ?? app.querySelector(".api-docs-wrap:has(.record-button)");
+      const stopRecording = app.querySelector("footer button.record");
+      if (stopRecording) {
+        localize(stopRecording, chinese);
+        stopRecording.querySelector("img[alt]:not([alt=''])")?.setAttribute("alt", "");
+      }
+      if (panel === activePanel && locale === activeLocale) return;
+      activePanel = panel;
+      activeLocale = locale;
+      if (!panel) return;
+
+      localize(panel, chinese);
+      collapseExtraSettings(panel, chinese);
+      const themeNames = ["light", "dark", "system"];
+      themeOptions?.querySelectorAll(".theme-button").forEach((option, index) => {
+        option.dataset.studioTheme = themeNames[index];
+        option.querySelector("button")?.setAttribute("aria-pressed", option.classList.contains("current-theme"));
+      });
+      panel.querySelector(".banner-wrap > button")?.setAttribute("aria-label", chinese ? "关闭设置" : "Close settings");
+      panel.querySelector("input[role='listbox']")?.setAttribute("aria-label", chinese ? "语言" : "Language");
+      panel.querySelector(".record-button img")?.setAttribute("alt", "");
+    }
+    new MutationObserver(syncSettings).observe(app, { childList: true, subtree: true });
+    new MutationObserver(syncSettings).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["lang"],
+    });
+    syncSettings();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", connectSettings, { once: true });
+  } else {
+    connectSettings();
+  }
+})();
