@@ -37,3 +37,41 @@ def test_installer_script_is_offline_per_user_and_keeps_data():
     assert "runtime\\*" in text
     assert "env_check.cmd" in text
     assert 'Source: "..\\IndexTTS 2.5.exe"' in text
+
+
+def test_signed_release_metadata_and_slim_installer_config():
+    import studio
+
+    assert studio.__version__ == "0.1.1"
+    installer = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8-sig")
+    assert "AppPublisher=圆环科技部" in installer
+    assert "VersionInfoCompany=圆环科技部" in installer
+    assert "#define MyAppVersion \"0.1.1\"" in installer
+    assert "Compression=zip/1" in installer
+    assert "SolidCompression=no" in installer
+    assert 'Excludes: "*.lib,*.h,*.hpp,*.pdb"' in installer
+    assert "#ifdef SignTool" in installer and "SignedUninstaller=yes" in installer
+    assert "sign_release.ps1" in installer and "packaging\\signing\\*" in installer
+    info = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
+    assert "'CompanyName', '圆环科技部'" in info
+    assert "filevers=(0, 1, 1, 0)" in info and "prodvers=(0, 1, 1, 0)" in info
+    assert (ROOT / "packaging" / "sign_release.ps1").is_file()
+    assert (ROOT / "packaging" / "signing" / "yuanhuan-code-signing.cer").is_file()
+    assert (ROOT / "packaging" / "signing" / "cert-thumbprint.txt").is_file()
+
+
+def test_gradio_stock_footer_is_hidden_but_settings_hook_remains():
+    css = (ROOT / "studio" / "ui" / "studio-ui.css").read_text(encoding="utf-8")
+    js = (ROOT / "studio" / "ui" / "studio-ui.js").read_text(encoding="utf-8")
+    assert "gradio-app:has(#studio-settings-button) footer {" in css
+    assert "display: none !important;" in css
+    assert 'document.querySelector("gradio-app footer button.settings")?.click()' in js
+
+
+def test_real_model_acceptance_entry_is_opt_in():
+    test_file = (ROOT / "tests" / "studio" / "test_real_model_e2e.py").read_text(encoding="utf-8")
+    cmd = (ROOT / "scripts" / "test_real_model.cmd").read_text(encoding="utf-8")
+    assert "INDEXTTS_RUN_REAL_MODEL" in test_file
+    assert "pytest.mark.gpu" in test_file and "/api/v1/tts" in test_file and "/api/v1/jobs" in test_file
+    assert "set INDEXTTS_RUN_REAL_MODEL=1" in cmd
+    assert "test_real_model_e2e.py" in cmd

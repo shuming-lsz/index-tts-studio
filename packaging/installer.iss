@@ -5,7 +5,7 @@
 ; is left in place by the uninstaller.
 
 #define MyAppName "IndexTTS Studio"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppExeName "IndexTTS 2.5.exe"
 
 [Setup]
@@ -13,7 +13,7 @@ AppId={{B5A1B5D7-4C9C-4F7E-A5B0-0D2EC1E13A42}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
-AppPublisher=IndexTTS Studio
+AppPublisher=圆环科技部
 AppComments=IndexTTS 2.5 本地声音工作室
 DefaultDirName={localappdata}\Programs\IndexTTS-Studio
 DefaultGroupName=IndexTTS Studio
@@ -26,7 +26,7 @@ OutputBaseFilename=IndexTTS-Studio-Setup-{#MyAppVersion}
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
-Compression=none
+Compression=zip/1
 SolidCompression=no
 DiskSpanning=yes
 DiskSliceSize=max
@@ -37,11 +37,20 @@ RestartApplications=no
 AllowNoIcons=yes
 MinVersion=10.0
 SetupLogging=yes
-VersionInfoVersion=0.1.0.0
-VersionInfoProductVersion=0.1.0
+VersionInfoVersion=0.1.1.0
+VersionInfoProductVersion=0.1.1
 VersionInfoDescription=IndexTTS Studio installer
 VersionInfoProductName=IndexTTS Studio
-VersionInfoCompany=IndexTTS Studio
+
+; Optional Authenticode signing. build_installer.ps1 defines SignTool and
+; passes the matching /S<name>=... sign-tool command on the ISCC command line.
+; SignedUninstaller makes Inno sign unins000.exe as well as Setup.
+#ifdef SignTool
+SignTool={#SignTool}
+SignedUninstaller=yes
+#endif
+VersionInfoCompany=圆环科技部
+VersionInfoCopyright=Copyright (c) 2026 圆环科技部
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -83,10 +92,14 @@ Source: "..\packaging\app-icon.png"; DestDir: "{app}\packaging"; Flags: ignoreve
 Source: "..\packaging\ChineseSimplified.isl"; DestDir: "{app}\packaging"; Flags: ignoreversion
 Source: "..\packaging\make_icon.py"; DestDir: "{app}\packaging"; Flags: ignoreversion
 Source: "..\packaging\build_installer.ps1"; DestDir: "{app}\packaging"; Flags: ignoreversion
+Source: "..\packaging\sign_release.ps1"; DestDir: "{app}\packaging"; Flags: ignoreversion
+Source: "..\packaging\signing\*"; DestDir: "{app}\packaging\signing"; Flags: ignoreversion
 
 ; --- runtime: bundled CPython 3.11 + venv (installed relocatably by finalize_install.py) ---
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\.venv\*"; DestDir: "{app}\.venv"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Exclude C++ linker libraries/headers: tens of GB of build-time files are not
+; needed to run Python/torch (about 2.7 GB less payload).
+Source: "..\.venv\*"; DestDir: "{app}\.venv"; Excludes: "*.lib,*.h,*.hpp,*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; --- model checkpoint payload (~6.8 GB) ---
 Source: "..\checkpoints\*"; DestDir: "{app}\checkpoints"; Flags: ignoreversion recursesubdirs createallsubdirs

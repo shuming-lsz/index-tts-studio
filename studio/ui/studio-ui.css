@@ -175,8 +175,11 @@ gradio-app { background: var(--studio-page) !important; }
   color: var(--studio-ink);
   font-weight: 650;
 }
-gradio-app:has(#studio-settings-button) footer :is(.settings, .divider:has(+ .settings)) {
-  display: none;
+/* The custom header already exposes API docs and Settings. Remove the stock
+   Gradio footer from view; the hidden footer Settings button is still used by
+   studio-ui.js to open the theme/language panel. */
+gradio-app:has(#studio-settings-button) footer {
+  display: none !important;
 }
 .api-docs-wrap .theme-button, .api-docs-wrap .record-button {
   border-color: var(--studio-control-line);

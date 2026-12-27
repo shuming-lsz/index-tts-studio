@@ -78,6 +78,8 @@
     const target = event.target;
     if (!(target instanceof Element)) return;
     if (target.closest("#studio-settings-button")) {
+      // The stock footer is hidden by CSS, but its Settings button still opens
+      // the Gradio theme/language dialog. Keep using it so the dialog stays in sync.
       document.querySelector("gradio-app footer button.settings")?.click();
     }
     const themeButton = target.closest(".theme-buttons .theme-button");

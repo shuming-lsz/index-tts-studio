@@ -18,7 +18,7 @@ packaging/
   build.ps1               可复现的 PyInstaller 构建脚本
   build_installer.ps1     查找 ISCC 并编译 installer.iss
   installer.iss           离线安装包脚本（Inno Setup 6.7+）
-  version_info.txt        exe 版本资源（0.1.0）
+  version_info.txt        exe 版本资源（0.1.1）
   model_manifest.json     20 个模型文件的 size + SHA-256
   ChineseSimplified.isl   安装向导简体中文翻译
   app.ico / app-icon.png  图标
@@ -93,7 +93,7 @@ cd /d D:\IndexTTS
 # 重打启动器 exe（需要 packaging\.buildenv；产物覆盖根目录 IndexTTS 2.5.exe）
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
 
-# 重打离线安装包（需要 Inno Setup 6.7+；产物 dist\IndexTTS-Studio-Setup-0.1.0.exe）
+# 重打离线安装包（需要 Inno Setup 6.7+；产物 dist\IndexTTS-Studio-Setup-0.1.1.exe）
 # 未装时：winget install --id JRSoftware.InnoSetup --exact
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1
 
@@ -105,7 +105,7 @@ scripts\env_check.cmd
 
 测试依赖 pytest 9（已装在 `.venv`；`requirements-dev.txt` 有记录）：`uv pip install --python .venv\Scripts\python.exe pytest`。
 
-## 测试范围（tests/studio，52 项）
+## 测试范围（tests/studio，55 项 CPU 测试 + 2 项显式开启的真实模型验收）
 
 - `test_paths.py`：数据目录默认值、环境变量覆盖、目录创建。
 - `test_output.py`：设置读写、相对目录解析、唯一文件名、WAV 导出、ffmpeg 查找顺序。
@@ -117,8 +117,9 @@ scripts\env_check.cmd
 - `test_jobs.py`：JobQueue 成功/失败、进度、队列上限、排队取消、运行中 best-effort 取消。
 - `test_api_step4.py`：Key 哈希存储与迁移、query 参数拒绝、限流、大小限制、对外路径策略、jobs API 全流程与鉴权。
 - `test_history_and_stats.py`：history.jsonl 读写/轮转，api-stats.json 持久化。
+- `test_real_model_e2e.py`：默认 skip；`INDEXTTS_RUN_REAL_MODEL=1`（`scripts\test_real_model.cmd`）时真正启动模型，验证同步 API、异步任务、WAV 信号指标、历史/统计。
 
-全部使用 `tmp_path`，不会往真实 `data/` 写东西。
+CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实模型验收会临时拉起 webui 并设置独立的 `INDEXTTS_STUDIO_DATA`，同样不碰真实 `data/`。
 
 ## 进度
 
@@ -126,6 +127,9 @@ scripts\env_check.cmd
 - [x] 第 2 步：启动器加固 + 路径独立 + 随附 ffmpeg + exe 版本信息 + 构建脚本。
 - [x] 第 3 步：离线安装包 / 模型校验与修复 / 卸载保留数据（本机安装到新目录验证；尚未在第二台电脑或虚拟机验证）。
 - [x] 第 4 步：异步任务 API、批量与历史、Key 哈希、限流、统计持久化。
+- [x] 第 5 步：0.1.1 圆环科技部自签名、压缩精简安装包、真实模型端到端验收、页脚收尾。
+
+> 上面第 1–4 步的版本号/体积/测试数是 0.1.0 时期的历史记录；当前状态以第 5 步为准。
 
 ## 第 3 步：离线安装包（Inno Setup）
 
@@ -136,10 +140,11 @@ scripts\env_check.cmd
 - **可迁移 venv**：Windows venv 的 `pyvenv.cfg` 里 home 是绝对路径。`runtime\python` 是 uv 管理的那份 CPython 3.11.13 的副本（74MB），当前 `.venv\pyvenv.cfg` 的 home 已改指它。安装后 [Run] 用 `runtime\python\python.exe scripts\finalize_install.py` 把 `{app}\.venv\pyvenv.cfg` 的 `home` 改成安装目录的 `runtime\python`，并删除指向构建机的 `_editable_impl_indextts.pth`。不要跳过这一步。
 - 安装包模型全部随附，**不需要联网下载**。`packaging\model_manifest.json` 记录 20 个 checkpoint 文件的 size+sha256（`scripts\generate_model_manifest.py` 生成）；`scripts\verify_models.py --hash` 可复核。`scripts\download_models.py` 是可选修复：缺失时用 huggingface_hub 的 `snapshot_download`（断点续传/tqdm 进度）拉主模型，再调用上游 `ensure_models_available` 补 `hf_cache`，最后按 manifest 验证 SHA-256。默认 HF_ENDPOINT 用 hf-mirror。
 - **减小体积**：删除了 `wheels\torch-2.8.0+cu128...whl`（3.3GB，torch 已安装），将不完整且低显存用不到的 `checkpoints\qwen0.6bemo4-merge`（47.7MB，只有 .incomplete）移到 `dev-artifacts\optional-models\`；`wheels` 的两个下载脚本移到 `dev-artifacts\wheels-scripts\`。安装 payload 约 15.5GB。
-- `packaging\installer.iss` 用 `Compression=none` + `DiskSpanning=yes` + `DiskSliceSize=max`：离线 payload 超过 4.2GB，Inno 单 exe 不支持，所以产出 `dist\IndexTTS-Studio-Setup-0.1.0.exe`（约 7MB）+ 同目录 `IndexTTS-Studio-Setup-0.1.0-1.bin`（约 15.7GB）；**两个文件必须放在同一个文件夹一起用**。试过 `lzma2/fast`（约 3MB/s）和 `zip/1`（约 19MB/s）都太慢，为构建速度选择不压缩；要更小可改回 `Compression=zip/1` 重打（十几分钟）。
+- `packaging\installer.iss` 用 `Compression=none` + `DiskSpanning=yes` + `DiskSliceSize=max`：离线 payload 超过 4.2GB，Inno 单 exe 不支持，所以产出 `dist\IndexTTS-Studio-Setup-0.1.0.exe`（约 7MB）+ 同目录 `IndexTTS-Studio-Setup-0.1.0-1.bin`（约 15.7GB）；**两个文件必须放在同一个文件夹一起用**。试过 `lzma2/fast`（约 3MB/s）和 `zip/1`（约 19MB/s）都太慢，为构建速度选择不压缩；0.1.1 已改回 `Compression=zip/1` 并精简，见第 5 步。
 - 首次构建前 Inno 安装位置：`winget install --id JRSoftware.InnoSetup --exact`，ISCC 在 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`。
 - 构建日志在 `packaging\installer-build.log`（gitignore）；`dist\SHA256SUMS.txt` 记录 exe 与 bin 的 SHA-256。
-- 安装包**没有代码签名**：SmartScreen 可能会提示“未知发布者”；以后可以买证书签名。
+- 0.1.0 安装包当时没有代码签名；0.1.1 起使用圆环科技部自签名，见第 5 步。
+
 
 ### 第 3 步验证（2026-12-27，本机）
 
@@ -180,3 +185,46 @@ scripts\env_check.cmd
 - `scripts\test.cmd`：52 passed（含 FakeTTS 全流程、队列上限/取消、限流、哈希迁移、路径策略、历史/统计）。
 - 源码启动真实服务：Gradio config 含「生成历史」组件（渲染无错）；`GET /api/v1/jobs` 正常。提交真实 async job：202 → progress → succeeded（4.39 秒，2.23 秒音频）；`/audio` 返回 RIFF WAV；输出落在 data/outputs；history.jsonl 与 api-stats.json 有记录。测试后删除了测试记录/输出，未污染用户数据。
 - 步骤 4 后重新构建了 exe（13.06 MB）与 installer（exe 7,077,720 字节 + bin 16,458,719,577 字节），dist/SHA256SUMS.txt 已更新。再次静默安装到 `D:\IndexTTS-Studio-InstallTest`：安装后的 52 项测试全部通过（21.69 秒），安装后的 exe 启动 `/api/v1/health` OK 并能正常关闭；卸载后 data 保留，随后清除了测试目录。安装后的 webui.py 与源码哈希一致；源码真实服务的 Gradio config 已确认含「生成历史」组件。
+
+## 第 5 步：0.1.1 发布补强（2026-12-27 夜）
+
+### 圆环科技部自签名与元数据
+
+- 生成 Code Signing 自签名证书，Subject/Issuer 均为 `CN=圆环科技部, O=圆环科技部, C=CN`，RSA 3072 + SHA-256，指纹 `8FD87AF5FF0CDF35E1383A3FCBF457E307E45AEF`，有效期至 2029-12-27。说明见 `packaging/signing/README.md`。
+- 公钥证书 `packaging/signing/yuanhuan-code-signing.cer` 和指纹锚点 `cert-thumbprint.txt` 进仓库；私钥只在 `Cert:\CurrentUser\My\<指纹>`，另有 gitignore 的 `dev-artifacts/signing-backup/` 加密备份。
+- `packaging/sign_release.ps1` 用 Windows SDK 的 x64 signtool 给文件签名，并按证书指纹核对签署人。`packaging/build.ps1` 重建启动器后自动调用；`-SkipSign` 可在没有证书的机器跳签。
+- `packaging/build_installer.ps1` 通过 ISCC 的 `/DSignTool` + `/S` 传入签名命令；`installer.iss` 的 `#ifdef SignTool` 块设置 `SignTool` 与 `SignedUninstaller=yes`，所以 Setup exe、安装出的 unins000.exe、启动器 exe 都由同一张圆环科技部证书签名。
+- 文件元数据同步：version_info 的 CompanyName/LegalCopyright/Comments、安装器的 AppPublisher/VersionInfoCompany/VersionInfoCopyright；版本 0.1.0 → 0.1.1。
+- **信任边界**：这是自签名，不是公共 CA 证书。本机 `Get-AuthenticodeSignature` 的 Status 是 `UnknownError`（证书链最终根不受信任），SignerCertificate 的 Subject/Thumbprint 正确；并未把自签根自动导入系统信任库。其他电脑仍可能显示“未知发布者”/SmartScreen 提示。要对公众消除提示，仍需购买 OV/EV 证书或有资格要求的微软 Trusted Signing。本次签名未加公共 RFC3161 时间戳。
+
+### 安装包压缩与安全精简
+
+- `Compression=none` → `Compression=zip/1`（保留 `DiskSpanning=yes`、`DiskSliceSize=max`，大 payload 仍用 exe + `-1.bin` 两个文件一起分发）。
+- `.venv` 的 `[Files]` 增加了 `Excludes: "*.lib,*.h,*.hpp,*.pdb"`：剔除 torch 等包里的 C++ 链接库和头文件（约 2.7GB），只影响安装包内容，不改源码 `.venv`。torch 的 `dnnl.lib` 等只在 C++ 编译链接时用，Python 运行不需要；已用安装态真实推理复验。
+- 实测：源码 `.venv` 8.31GB → 安装后约 5.58GB；旧安装约 15.34GB/50,388 文件 → 新安装约 12.6GB/40,938 文件；旧安装包 15.33GB → 新约 9.67GB（约 -37%），压缩构建约 8.2 分钟。`dist/SHA256SUMS.txt` 已换为 0.1.1 的 exe/bin/启动器三项。
+
+### 真实模型端到端与音频回归
+
+- 新增 `tests/studio/test_real_model_e2e.py` 和 `scripts/test_real_model.cmd`，默认 skip，不拖慢原 CPU 测试。
+- 测试会真实子进程启动 `webui.py --host 127.0.0.1 --port <空闲端口>`，用独立 `INDEXTTS_STUDIO_DATA`，等 `/api/v1/health` ready；再走 multipart 上传 `examples\voice_03.wav`，调用 `/api/v1/tts`（中文、same emotion、WAV）和 `/api/v1/jobs` 异步任务，校验返回头、保存文件、history/stats、状态与音频可取。
+- 音频回归门槛：RIFF/WAVE、单声道、16-bit、22050Hz；时长 0.8–25s；RMS > -45 dBFS；峰值 > -20 dBFS；活动帧比例 ≥ 0.15；削波比例 < 2%；DC 偏移 < 0.05。它验证音频是真实、非静音、格式正确的语音信号，**不是主观音质或听感评测**。
+- 路径要点：wetext 的 FST C++ 加载不认中文路径；测试 fixture 必须用 ASCII junction `D:\IndexTTS` 作为 cwd，**并且用 junction 下的 `.venv\Scripts\python.exe`** 启动，不能用 `D:\AI工具\...` 下的 sys.executable，否则 FST 仍从 `__file__` 的中文路径打开而报错。
+- 验收实测（RTX 4060 Laptop 8GB，cuda:0，low_vram）：同步 3.39s 音频，RMS -14.27 dBFS、活动帧 100%、削波 0.004%；异步 1.556s 音频。安装态用同样的两条测试通过（同步 3.39s、异步 1.637s 音频；结果因随机采样每次略有差异，所以用宽松门槛）。
+- 最新输出：源码态 `2 passed in 53.91s`；安装态 `2 passed in 47.69s`。报告落在 `dev-artifacts/real-model-e2e-0.1.1.json` 与 `real-model-e2e-installed-0.1.1.json`。
+
+### 界面收尾
+
+- 隐藏 Gradio 5.45 页脚残留（“通过 API 使用 · 使用 Gradio 构建”）：`studio-ui.css` 用 `gradio-app:has(#studio-settings-button) footer { display:none !important }`。顶栏本来就有 API 文档/API 管理/设置，底部不再重复。
+- `studio-ui.js` 仍通过隐藏的 `footer button.settings` 打开 Gradio 的主题/语言面板；CSS 隐藏不影响程序化 click。静态测试覆盖此接线。
+
+### VMware 清洁环境：已尝试，登录受阻
+
+- 找到 VMware Workstation 17.0.0（`D:\VM虚拟机\vmrun.exe`）及 `D:\Backup\Documents\Virtual Machines\Windows 10 x64`（suspended，33.09GB）。为不动原机，`vmrun clone` 到 `D:\IndexTTS-VM-Test` 后 `vmrun start ... nogui`，`checkToolsState` 返回 `installed`，`getGuestIPAddress` 得到 192.168.127.128。
+- 但 `vmrun` guest 命令要求凭据：匿名操作被拒，空密码不受支持；没有可用的克隆机登录凭据，因此**没有在 VM 内运行安装包**。克隆机已 `vmrun stop ... hard` 并删除了本次克隆目录，原机未动。
+- 因此本轮只做了同机全新安装目录的验证，不能声称已在第二台干净 Windows 上验证。硬件上 VMware 虚拟显卡通常也没有 CUDA，VM 本来最多只能验证安装/启动外壳，TTS 真推理仍看宿主机结果。
+
+### 0.1.1 验证与遗留
+
+- 源码目录 CPU 测试：55 passed, 2 skipped（skip 的两个是真实模型测试，需 `scripts\test_real_model.cmd`）。
+- 安装态测试/自检/真实模型验收：见最终交付报告 `docs/studio/0.1.1交付报告.md` 与 `dev-artifacts/`。
+- 遗留：未取得公共可信签名；未在 VMware 内安装（登录受阻）；未做主观盲听音质评分；CUDA 仍然只在 RTX 4060 Laptop 8GB 上验证。

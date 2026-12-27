@@ -1,6 +1,7 @@
 # Build the IndexTTS Studio native launcher from packaging/tts_window.py.
 # Requires the dedicated packaging build env (pywebview + PyInstaller).
 # Usage (from anywhere):  pwsh packaging\build.ps1
+param([switch]$SkipSign)
 $ErrorActionPreference = 'Stop'
 $packaging = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $packaging
@@ -32,3 +33,14 @@ $info = (Get-Item -LiteralPath $target).VersionInfo
 Write-Host ('Built: ' + $target)
 Write-Host ('Version: ' + $info.FileVersion + ' / ' + $info.ProductVersion)
 Write-Host ('Size: ' + [math]::Round((Get-Item -LiteralPath $target).Length / 1MB, 2) + ' MB')
+
+if (-not $SkipSign) {
+  $signScript = Join-Path $packaging 'sign_release.ps1'
+  $thumbFile = Join-Path $packaging 'signing\cert-thumbprint.txt'
+  if ((Test-Path -LiteralPath $signScript) -and (Test-Path -LiteralPath $thumbFile)) {
+    & $signScript -Path $target
+    if ($LASTEXITCODE -ne 0) { throw 'Code signing failed.' }
+  } else {
+    Write-Warning 'Signing certificate not found; launcher left unsigned. Use -SkipSign to silence.'
+  }
+}
