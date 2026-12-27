@@ -547,7 +547,7 @@ audio{width:100%;margin-top:12px;display:none}
   <div class="row" style="margin-top:10px">
     <div class="field"><label for="testLang">语言</label><select id="testLang"><option value="ZH">ZH · 中文</option><option value="EN">EN · English</option><option value="JA">JA · 日本語</option><option value="AR">AR</option><option value="ES">ES</option></select></div>
     <div class="field"><label for="testVector">情感向量（可留空）</label><input id="testVector" placeholder="[0.8,0,0,0,0,0,0,0] = 喜"></div>
-    <div class="field"><label for="testPrompt">本机参考音频路径</label><input id="testPrompt" value="D:/AI工具/index-tts/examples/voice_03.wav"></div>
+    <div class="field"><label for="testPrompt">本机参考音频路径</label><input id="testPrompt" value="examples/voice_03.wav"></div>
   </div>
   <div class="row" id="keyRow" style="margin-top:10px"><div class="field"><label for="testKey">API Key（启用鉴权时填写）</label><input id="testKey" type="password" autocomplete="off"></div></div>
   <div class="actions"><button type="button" class="primary" id="testBtn">合成试听</button><span class="note" id="testHint"></span></div>
@@ -715,7 +715,7 @@ refresh(); setInterval(refresh,3000); loadKeys();
 </body></html>'''
 
 
-def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "127.0.0.1") -> None:
+def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "127.0.0.1", port: int = 7860) -> None:
     """Attach /api/v1 routes to the Gradio FastAPI app that is already running."""
     global _REGISTERED, _KEY_STORE_PATH
     if _REGISTERED:
@@ -1099,4 +1099,4 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             print("[Studio API] unexpected error: " + repr(exc), flush=True)
             raise HTTPException(status_code=500, detail="IndexTTS API error: " + str(exc)[:500])
 
-    print("[Studio API] REST API ready at http://" + host + ":" + "7860/api/v1/tts", flush=True)
+    print("[Studio API] REST API ready at http://" + host + ":" + str(port) + "/api/v1/tts", flush=True)

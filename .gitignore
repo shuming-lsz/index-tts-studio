@@ -48,6 +48,7 @@ desktop.ini
 # Local build caches, downloaded wheels and binaries
 /wheels/
 /checkpoints/
+/runtime/
 /packaging/.buildenv/
 /packaging/build/
 /packaging/dist/

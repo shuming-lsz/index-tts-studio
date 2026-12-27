@@ -7,6 +7,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,9 +15,7 @@ FORMATS = ("wav", "mp3", "flac")
 DEFAULT_OUTPUT_DIR = "outputs"
 DEFAULT_OUTPUT_FORMAT = "wav"
 _SETTINGS_NAME = "studio-settings.json"
-_FFMPEG_FALLBACKS = (
-    r"D:\文件管理\ffmpeg-7.1.1-full_build\bin\ffmpeg.exe",
-)
+_FFMPEG_ENV = "INDEXTTS_FFMPEG"
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -111,14 +110,31 @@ def make_output_path(root: str | Path, custom_dir: str | None, output_format: st
     return directory / ("IndexTTS_" + stamp + "_" + secrets.token_hex(4) + "." + fmt)
 
 
+def _bundled_ffmpeg_candidates():
+    """Locations searched for the ffmpeg shipped next to the app."""
+    roots = [Path(__file__).resolve().parent.parent / "runtime" / "bin"]
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).resolve().parent / "runtime" / "bin")
+    for folder in roots:
+        yield folder / "ffmpeg.exe"
+        yield folder / "ffmpeg"
+
+
 def find_ffmpeg() -> str | None:
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    for candidate in _FFMPEG_FALLBACKS:
-        if Path(candidate).is_file():
-            return candidate
-    return None
+    """Find ffmpeg: explicit env var, bundled copy, then system PATH.
+
+    The explicit override is only used when it points to an existing file,
+    otherwise lookup continues to the next source.
+    """
+    override = os.environ.get(_FFMPEG_ENV, "").strip()
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_file():
+            return str(candidate)
+    for candidate in _bundled_ffmpeg_candidates():
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("ffmpeg")
 
 
 def export_audio(wav_path: str | Path, dest_path: str | Path, output_format: str) -> Path:

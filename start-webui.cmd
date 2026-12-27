@@ -1,12 +1,14 @@
 @echo off
-chcp 65001 >nul
 setlocal
-cd /d D:\IndexTTS
-set PYTHONUTF8=1
-echo.
-echo   IndexTTS 2.5 本地 WebUI
-echo   打开后用浏览器访问 http://127.0.0.1:7860
-echo.
-start "" cmd /c "timeout /t 12 /nobreak >nul & start http://127.0.0.1:7860"
-".venv\Scripts\python.exe" webui.py --host 127.0.0.1 --port 7860
-pause
+chcp 65001 >nul
+cd /d "%~dp0"
+set "PYTHONUTF8=1"
+if not exist ".venv\Scripts\python.exe" (
+  echo [IndexTTS Studio] .venv not found. Run this from the install folder.
+  pause
+  exit /b 1
+)
+title IndexTTS Studio - console mode
+".venv\Scripts\python.exe" -u "scripts\dev_server.py" %*
+if errorlevel 1 pause
+exit /b %ERRORLEVEL%

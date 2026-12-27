@@ -1788,7 +1788,7 @@ if __name__ == "__main__":
     )
     try:
         from studio.api import register_studio_api
-        register_studio_api(studio_app, tts, current_dir, host=cmd_args.host)
+        register_studio_api(studio_app, tts, current_dir, host=cmd_args.host, port=cmd_args.port)
     except Exception:
         import traceback
         traceback.print_exc()

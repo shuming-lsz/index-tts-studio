@@ -47,3 +47,24 @@ def test_absolute_output_dir_is_allowed(tmp_path):
     resolved = output.resolve_output_dir(tmp_path, str(custom))
     assert resolved == custom.resolve()
     assert custom.is_dir()
+
+def test_find_ffmpeg_prefers_env_then_bundled(tmp_path, monkeypatch):
+    explicit = tmp_path / "my-ffmpeg.exe"
+    explicit.write_bytes(b"fake")
+    monkeypatch.setenv("INDEXTTS_FFMPEG", str(explicit))
+    assert output.find_ffmpeg() == str(explicit)
+    monkeypatch.delenv("INDEXTTS_FFMPEG")
+    bundled = tmp_path / "ffmpeg.exe"
+    bundled.write_bytes(b"fake")
+    monkeypatch.setattr(output, "_bundled_ffmpeg_candidates", lambda: iter([bundled]))
+    monkeypatch.setattr(output.shutil, "which", lambda name: r"C:\system\ffmpeg.exe")
+    assert output.find_ffmpeg() == str(bundled)
+
+
+def test_find_ffmpeg_falls_back_to_path_or_none(monkeypatch):
+    monkeypatch.delenv("INDEXTTS_FFMPEG", raising=False)
+    monkeypatch.setattr(output, "_bundled_ffmpeg_candidates", lambda: iter([]))
+    monkeypatch.setattr(output.shutil, "which", lambda name: "ffmpeg-from-path")
+    assert output.find_ffmpeg() == "ffmpeg-from-path"
+    monkeypatch.setattr(output.shutil, "which", lambda name: None)
+    assert output.find_ffmpeg() is None
