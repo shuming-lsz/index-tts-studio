@@ -93,12 +93,25 @@ def _log_dir(root: Path | None) -> Path:
     return Path(base) / "IndexTTS" / "logs"
 
 
+def _rotate_log(path: Path, max_bytes: int = 1_000_000) -> None:
+    try:
+        if path.is_file() and path.stat().st_size >= max_bytes:
+            backup = path.with_name(path.name + ".1")
+            if backup.exists():
+                backup.unlink()
+            os.replace(path, backup)
+    except OSError:
+        pass
+
+
 def _write_log(root: Path | None, message: str) -> None:
     try:
         d = _log_dir(root)
         d.mkdir(parents=True, exist_ok=True)
+        path = d / "launcher.log"
+        _rotate_log(path)
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        with open(d / "launcher.log", "a", encoding="utf-8") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write(stamp + "  " + message + "\n")
     except Exception:
         pass

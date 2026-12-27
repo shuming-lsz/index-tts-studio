@@ -73,9 +73,14 @@ def studio(tmp_path):
     import studio.api as api
 
     api._REGISTERED = False
+    if getattr(api, "_JOB_QUEUE", None) is not None:
+        api._JOB_QUEUE.close()
+        api._JOB_QUEUE = None
     with api._API_STATS_LOCK:
         api._API_STATS.update({"requests_ok": 0, "requests_failed": 0, "audio_seconds_total": 0.0, "elapsed_seconds_total": 0.0})
         api._API_RECENT.clear()
+    with api._RATE_LOCK:
+        api._RATE_HITS.clear()
 
     root = tmp_path / "app"
     root.mkdir()
@@ -87,4 +92,7 @@ def studio(tmp_path):
     yield SimpleNamespace(app=app, local=local, remote=remote, tts=fake, root=root, api=api)
     local.close()
     remote.close()
+    if getattr(api, "_JOB_QUEUE", None) is not None:
+        api._JOB_QUEUE.close()
+        api._JOB_QUEUE = None
     api._REGISTERED = False

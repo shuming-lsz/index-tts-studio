@@ -105,7 +105,7 @@ scripts\env_check.cmd
 
 测试依赖 pytest 9（已装在 `.venv`；`requirements-dev.txt` 有记录）：`uv pip install --python .venv\Scripts\python.exe pytest`。
 
-## 测试范围（tests/studio，38 项）
+## 测试范围（tests/studio，52 项）
 
 - `test_paths.py`：数据目录默认值、环境变量覆盖、目录创建。
 - `test_output.py`：设置读写、相对目录解析、唯一文件名、WAV 导出、ffmpeg 查找顺序。
@@ -114,6 +114,9 @@ scripts\env_check.cmd
 - `test_launcher.py`：find_root、data 目录对齐、忙端口自动跳过、health 探针、已有实例识别、源码静态检查。
 - `test_static_wiring.py`：webui 接入编译检查、UI 资源位置、安装包脚本静态检查。
 - `test_model_manifest.py`：manifest 结构、大小/SHA-256 校验逻辑、finalize_install 重写 venv home。
+- `test_jobs.py`：JobQueue 成功/失败、进度、队列上限、排队取消、运行中 best-effort 取消。
+- `test_api_step4.py`：Key 哈希存储与迁移、query 参数拒绝、限流、大小限制、对外路径策略、jobs API 全流程与鉴权。
+- `test_history_and_stats.py`：history.jsonl 读写/轮转，api-stats.json 持久化。
 
 全部使用 `tmp_path`，不会往真实 `data/` 写东西。
 
@@ -122,7 +125,7 @@ scripts\env_check.cmd
 - [x] 第 1 步：`studio/` 包、数据目录、git 基线（`ade7463`）、测试。
 - [x] 第 2 步：启动器加固 + 路径独立 + 随附 ffmpeg + exe 版本信息 + 构建脚本。
 - [x] 第 3 步：离线安装包 / 模型校验与修复 / 卸载保留数据（本机安装到新目录验证；尚未在第二台电脑或虚拟机验证）。
-- [ ] 第 4 步：异步任务 API、批量与历史、Key 哈希、限流。
+- [x] 第 4 步：异步任务 API、批量与历史、Key 哈希、限流、统计持久化。
 
 ## 第 3 步：离线安装包（Inno Setup）
 
@@ -146,3 +149,34 @@ scripts\env_check.cmd
 - 安装后的 exe 启动成功；`/api/v1/health` ok；真实 TTS 4.01 秒生成 1.87 秒音频，输出落在安装目录的 `data\outputs`；关闭窗口后 7860 释放、进程清空。
 - 卸载（`unins000.exe /VERYSILENT`）exit 0：程序文件、开始菜单快捷方式和卸载注册表项都删掉，`data\outputs` 中的测试音频与 `data\logs` 保留。因为测试跑过，卸载后可能留下 `.pytest_cache`、空的 `prompts` 和 `packaging\__pycache__` 缓存，可手删。
 - 局限：没有第二台干净 Windows 机器/VM 做“真冷启动”验证；本次是把整套环境安装到本机另一条纯 ASCII 路径，并确认 `.venv` 使用随附的 runtime Python，排除了对构建目录的依赖。
+
+## 第 4 步：安全收尾 / 异步任务 / 历史
+
+### API Key 与访问限制
+
+- `data/api-keys.json` 版本 2：只存 `key_hash = sha256(secret)` 和 `key_masked`，**不存明文**；旧的 `key` 明文条目在首次 `_load_key_store()` 时自动迁移成哈希。`/reveal` 接口和管理台的「显示/复制」已删除；新建 Key 时响应里的 `secret` 只返回这一次。
+- `_extract_api_key` 只读 `X-API-Key` / `Authorization: Bearer`，去掉了 URL `api_key` 查询参数。
+- 限制常量在 `studio/api.py` 顶部：`MAX_TEXT_CHARS=4000`、`MAX_UPLOAD_BYTES=50MB`、`RATE_LIMIT_PER_MINUTE=60`、`MAX_PENDING_JOBS=8`。超限分别返回 413/429（429 带 Retry-After）。
+- 当 `--host` 不是 127.0.0.1/localhost/::1 时 `_check_path_policy` 禁用 `prompt_audio_path`/`emo_audio_path`，`output_dir` 只能是 data 下的相对路径（禁绝对路径和 `..`）；health 返回 `local_paths_allowed`。
+
+### 异步任务
+
+- `studio/jobs.py` 的 JobQueue：单 worker daemon 线程、FIFO、condvar；状态 queued/running/succeeded/failed/canceled；快照字段 progress(0–1)、stage、position、时间戳、summary、error、result；`_file` 等私有字段不出现在快照里。
+- 接口（都在 `register_studio_api` 内）：`POST /api/v1/jobs`（202 + Location）→ `GET /api/v1/jobs/{id}` → `GET .../audio`；`POST .../cancel`；`GET /api/v1/jobs`。
+- runner 在 `_GENERATION_LOCK` 内把 `tts.gr_progress` 设为该任务的 progress 回调；回调发现 `cancel_requested` 就抛 `JobCancelled`。排队任务取消立即生效；运行中取消依赖下一次进度回调（best effort）。
+- 上传音频在提交时存到 `data/jobs/req_<随机>/`，成功导出到 data/outputs 后在 finally 删除工作目录；失败/取消也清理。任务状态只在内存，重启即失效（输出文件保留）。
+- 成功的同步 API / 任务 / UI 生成都会写 `data/history.jsonl`（最近 200 条，`studio/history.py`）。
+
+### 统计、日志、UI、批量
+
+- `_record_call` / `_record_failure` 更新后写 `data/api-stats.json`；启动时 `_restore_stats()` 还原累计统计与最近 20 条。
+- 启动器 `_write_log` 在 launcher.log 达到 1MB 时轮转为 launcher.log.1；webui-window.log 每次启动重写。
+- WebUI 主栏新增「生成历史 · 一键复用」Accordion：从 history.jsonl 选一条，可一键填回台词/语言/时长系数；每次生成后 `.then(refresh_history)` 刷新。
+- `scripts/batch_tts.py`：读 UTF-8 文本文件（一行一条），逐条提交 /api/v1/jobs、轮询进度、可选 `--download-dir` 下载音频。
+- API 文档页和 docs/studio/接口文档.md 已补：异步任务示例、限制、安全说明、生成历史。
+
+### 验证（本机）
+
+- `scripts\test.cmd`：52 passed（含 FakeTTS 全流程、队列上限/取消、限流、哈希迁移、路径策略、历史/统计）。
+- 源码启动真实服务：Gradio config 含「生成历史」组件（渲染无错）；`GET /api/v1/jobs` 正常。提交真实 async job：202 → progress → succeeded（4.39 秒，2.23 秒音频）；`/audio` 返回 RIFF WAV；输出落在 data/outputs；history.jsonl 与 api-stats.json 有记录。测试后删除了测试记录/输出，未污染用户数据。
+- 步骤 4 后重新构建了 exe（13.06 MB）与 installer（exe 7,077,720 字节 + bin 16,458,719,577 字节），dist/SHA256SUMS.txt 已更新。再次静默安装到 `D:\IndexTTS-Studio-InstallTest`：安装后的 52 项测试全部通过（21.69 秒），安装后的 exe 启动 `/api/v1/health` OK 并能正常关闭；卸载后 data 保留，随后清除了测试目录。安装后的 webui.py 与源码哈希一致；源码真实服务的 Gradio config 已确认含「生成历史」组件。

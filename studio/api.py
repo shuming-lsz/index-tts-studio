@@ -6,29 +6,45 @@ serializes generation with the WebUI through a shared lock.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import secrets
 import math
 import os
+import shutil
 import tempfile
 import threading
 import time
+import uuid
 import wave
+from collections import deque
 from pathlib import Path
 from urllib.parse import quote
 
+from . import history as studio_history
 from . import output as studio_output
 from . import voice as studio_voice
 from .paths import data_root
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+from .jobs import JobCancelled, JobNotFound, JobQueue, JobQueueFull
 
 LANG_CODES = ("ZH", "EN", "JA", "AR", "ES")
 EMO_NAMES = ("happy", "angry", "sad", "afraid", "disgusted", "melancholic", "surprised", "calm")
 EMO_LABELS = ("喜", "怒", "哀", "惧", "厌恶", "低落", "惊喜", "平静")
+
+# API safety limits (Step 4). They apply to /api/v1/tts and /api/v1/jobs.
+MAX_TEXT_CHARS = 4000
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+RATE_LIMIT_PER_MINUTE = 60
+MAX_PENDING_JOBS = 8
+_RATE_LOCK = threading.Lock()
+_RATE_HITS: dict[str, deque] = {}
+_RATE_WINDOW_SECONDS = 60.0
 
 # Re-used by the WebUI's tts.infer wrapper and by API handlers, so only one
 # generation at a time can use the 8GB card.
@@ -39,6 +55,8 @@ _API_STARTED_AT = time.time()
 _API_STATS_LOCK = threading.Lock()
 _API_STATS = {"requests_ok": 0, "requests_failed": 0, "audio_seconds_total": 0.0, "elapsed_seconds_total": 0.0}
 _API_RECENT: list[dict] = []
+_JOB_QUEUE: Any = None
+_STATS_PATH: Optional[Path] = None
 
 
 def _record_call(chars: int, lang: str, mode: str, audio_seconds: float | None, elapsed: float) -> None:
@@ -57,11 +75,56 @@ def _record_call(chars: int, lang: str, mode: str, audio_seconds: float | None, 
             _API_STATS["audio_seconds_total"] += float(audio_seconds)
         _API_RECENT.append(item)
         del _API_RECENT[:-20]
+    _persist_stats()
 
 
 def _record_failure() -> None:
     with _API_STATS_LOCK:
         _API_STATS["requests_failed"] += 1
+    _persist_stats()
+
+
+def _restore_stats() -> None:
+    """Restore cumulative API counters/recent rows after a restart."""
+    path = _STATS_PATH
+    if path is None or not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    with _API_STATS_LOCK:
+        for key in ("requests_ok", "requests_failed"):
+            try:
+                _API_STATS[key] = int(data.get(key, 0) or 0)
+            except (TypeError, ValueError):
+                pass
+        for key in ("audio_seconds_total", "elapsed_seconds_total"):
+            try:
+                _API_STATS[key] = float(data.get(key, 0.0) or 0.0)
+            except (TypeError, ValueError):
+                pass
+        recent = data.get("recent")
+        if isinstance(recent, list):
+            _API_RECENT[:] = [item for item in recent[-20:] if isinstance(item, dict)]
+
+
+def _persist_stats() -> None:
+    path = _STATS_PATH
+    if path is None:
+        return
+    with _API_STATS_LOCK:
+        payload = dict(_API_STATS)
+        payload["recent"] = list(_API_RECENT)
+        payload["saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as exc:
+            print("[Studio API] could not persist stats: " + repr(exc), flush=True)
 
 
 _KEY_STORE_PATH: Optional[Path] = None
@@ -69,7 +132,12 @@ _KEY_STORE_LOCK = threading.RLock()
 
 
 def _new_key_store() -> dict:
-    return {"version": 1, "require_key": False, "keys": []}
+    return {"version": 2, "require_key": False, "keys": []}
+
+
+def _hash_api_key(raw: str) -> str:
+    """SHA-256 of the presented secret; only this digest is stored on disk."""
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _load_key_store() -> dict:
@@ -88,11 +156,32 @@ def _load_key_store() -> dict:
         if not isinstance(keys, list):
             keys = []
         clean = []
+        migrated = False
         for item in keys:
-            if isinstance(item, dict) and isinstance(item.get("key"), str) and item.get("key"):
-                clean.append(item)
+            if not isinstance(item, dict):
+                continue
+            legacy = item.get("key")
+            if isinstance(legacy, str) and legacy:
+                # One-way migration from the old plaintext store. Keep only a
+                # digest + display mask; the raw secret cannot be recovered.
+                item["key_hash"] = _hash_api_key(legacy)
+                item["key_masked"] = _key_masked(legacy)
+                item.pop("key", None)
+                migrated = True
+            if not isinstance(item.get("key_hash"), str) or not item.get("key_hash"):
+                continue
+            if "key_masked" not in item:
+                item["key_masked"] = "••••"
+            clean.append(item)
         data["keys"] = clean
         data["require_key"] = bool(data.get("require_key", False))
+        data["version"] = 2
+        if migrated:
+            try:
+                _save_key_store(data)
+                print("[Studio API] migrated legacy plaintext API keys to hashes", flush=True)
+            except Exception as exc:
+                print("[Studio API] could not persist hashed key store: " + repr(exc), flush=True)
         return data
 
 
@@ -121,8 +210,6 @@ def _extract_api_key(request: Request) -> str:
         auth = request.headers.get("authorization", "").strip()
         if auth.lower().startswith("bearer "):
             supplied = auth[7:].strip()
-    if not supplied:
-        supplied = request.query_params.get("api_key", "").strip()
     return supplied
 
 
@@ -137,6 +224,29 @@ def _key_masked(key: str) -> str:
     if len(key) <= 12:
         return key[:2] + "…" + key[-2:]
     return key[:8] + "…" + key[-4:]
+
+
+def _rate_actor(request: Request) -> str:
+    supplied = _extract_api_key(request)
+    if supplied:
+        return "key:" + _hash_api_key(supplied)[:16]
+    client = request.client.host if request.client else ""
+    return "ip:" + (client or "unknown")
+
+
+def _enforce_rate_limit(request: Request) -> None:
+    """Simple per-actor sliding-window limit for generation endpoints."""
+    now = time.time()
+    actor = _rate_actor(request)
+    with _RATE_LOCK:
+        bucket = _RATE_HITS.setdefault(actor, deque())
+        cutoff = now - _RATE_WINDOW_SECONDS
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= RATE_LIMIT_PER_MINUTE:
+            retry = max(1, int(_RATE_WINDOW_SECONDS - (now - bucket[0]) + 0.999))
+            raise HTTPException(status_code=429, detail="请求过于频繁：每分钟最多 " + str(RATE_LIMIT_PER_MINUTE) + " 次，请稍后再试。", headers={"Retry-After": str(retry)})
+        bucket.append(now)
 
 
 def _mark_key_used(key_id: str) -> None:
@@ -163,9 +273,13 @@ def _check_key(request: Request) -> None:
     env_key = _env_key()
     if supplied and env_key and _safe_equals(supplied, env_key):
         return
+    supplied_hash = _hash_api_key(supplied) if supplied else ""
     store = _load_key_store()
     for item in store.get("keys", []):
-        if item.get("enabled", True) and _safe_equals(supplied, str(item.get("key", ""))):
+        stored_hash = str(item.get("key_hash", ""))
+        if not item.get("enabled", True) or not supplied_hash or not stored_hash:
+            continue
+        if _safe_equals(supplied_hash, stored_hash):
             _mark_key_used(str(item.get("id", "")))
             return
     raise HTTPException(status_code=401,
@@ -222,9 +336,11 @@ def _save_upload(upload: UploadFile, folder: Path, stem: str) -> Path:
     suffix = Path(upload.filename or "").suffix.lower()
     if suffix not in {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".webm"}:
         suffix = ".wav"
-    data = upload.file.read()
+    data = upload.file.read(MAX_UPLOAD_BYTES + 1)
     if not data:
         raise HTTPException(status_code=422, detail=stem + " upload is empty.")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="上传音频过大：单文件最多 " + str(MAX_UPLOAD_BYTES // (1024 * 1024)) + " MB。")
     p = folder / (stem + suffix)
     p.write_bytes(data)
     return p
@@ -239,6 +355,18 @@ def _resolve_file(value: Optional[str], field: str, root: Path) -> Optional[Path
     if not p.is_file():
         raise HTTPException(status_code=422, detail=field + " does not point to a readable file: " + str(p))
     return p
+
+
+def _check_path_policy(loopback_only: bool, prompt_audio_path: Optional[str], emo_audio_path: Optional[str], output_dir: Optional[str]) -> None:
+    """When bound beyond loopback, reject local-path reads and unsafe output dirs."""
+    if loopback_only:
+        return
+    if (prompt_audio_path and prompt_audio_path.strip()) or (emo_audio_path and emo_audio_path.strip()):
+        raise HTTPException(status_code=403, detail="服务器不是只在本机监听：禁止使用 prompt_audio_path / emo_audio_path，请改用上传文件。")
+    if output_dir and output_dir.strip():
+        p = Path(output_dir.strip().strip('"').strip("'"))
+        if p.is_absolute() or ".." in p.parts:
+            raise HTTPException(status_code=403, detail="服务器不是只在本机监听：output_dir 只能是 data 目录下的相对路径。")
 
 
 API_PAGE_THEME = """<script>
@@ -396,11 +524,11 @@ open("output.wav", "wb").write(r.content)</pre>
 <pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=明天就是周末了！我们一起去公园吧！" -F "prompt_audio_path=D:\AI工具\index-tts\examples\voice_03.wav" -F "emotion_mode=vector" -F "emo_vector=[1,0,0,0,0,0,0,0]" -F "lang=ZH" -o happy.wav</pre>
 
 <h2>API Key 管理</h2>
-<p>默认不需要 Key。打开 <a href="/api/v1/admin">API 管理台</a>，在「API Key 管理」里可以手动添加多个 Key（也可以留空自动生成），查看、显示/复制、启用/停用、删除，或用开关控制「要求 API Key 鉴权」。添加第一个 Key 后自动开启鉴权；删除最后一个 Key 后自动回到开放模式。</p>
+<p>默认不需要 Key。打开 <a href="/api/v1/admin">API 管理台</a>，在「API Key 管理」里可以手动添加多个 Key（也可以留空自动生成），启用/停用、删除，或用开关控制「要求 API Key 鉴权」。Key 只在创建时显示一次，之后只保留哈希和掩码。添加第一个 Key 后自动开启鉴权；删除最后一个 Key 后自动回到开放模式。</p>
 <pre>Authorization: Bearer &lt;你的 Key&gt;
 # 或
 X-API-Key: &lt;你的 Key&gt;</pre>
-<p>Key 保存在本机的 <code>data/api-keys.json</code>（明文）。管理台的 Key 操作只接受本机 <code>127.0.0.1</code> 访问。环境变量 <code>INDEXTTS_API_KEY</code> 仍可继续使用，并在管理台裏显示为已生效。</p>
+<p>Key 只以 SHA-256 哈希 + 掩码保存在本机的 <code>data/api-keys.json</code>，创建后无法再查看原文。管理台的 Key 操作只接受本机 <code>127.0.0.1</code> 访问。环境变量 <code>INDEXTTS_API_KEY</code> 仍可继续使用，并在管理台里显示为已生效。</p>
 <p class="warn">如果要把 WebUI/API 暴露到局域网：给 <code>--host</code> 设 <code>0.0.0.0</code>，并在管理台添加 Key、打开鉴权（或设置 INDEXTTS_API_KEY）。WebUI 页面也会对同一网络开放，请只在可信网络下使用。</p>
 
 <h2>多个参考音频</h2>
@@ -416,6 +544,21 @@ X-API-Key: &lt;你的 Key&gt;</pre>
 <li>响应头 <code>X-Indextts-Seconds</code> 是音频时长，<code>X-Indextts-Elapsed</code> 是推理耗时。</li>
 <li>请把音频上传作为 prompt_audio；本机路径 prompt_audio_path 只适合可信环境。</li>
 <li>一次只处理一个生成请求，其余会排队等待。</li>
+</ul>
+<h2>异步任务（长文本 / 批量推荐）</h2>
+<div class="card"><code>POST /api/v1/jobs</code><p>字段和 <code>/api/v1/tts</code> 一样，立即返回 202 + 任务 JSON（<code>id</code>、<code>status=queued</code>、<code>position</code>）。之后用 <code>GET /api/v1/jobs/{id}</code> 查进度（progress 0–1、stage、status），成功后 <code>GET /api/v1/jobs/{id}/audio</code> 取音频；<code>POST /api/v1/jobs/{id}/cancel</code> 可取消排队任务或尽力取消运行中任务；<code>GET /api/v1/jobs</code> 列出最近任务。</p></div>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs" -F "text=你好，后台任务。" -F "prompt_audio_path=D:\AI工具\index-tts\examples\voice_03.wav" -F "lang=ZH"
+curl.exe "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx"
+curl.exe -o job.wav "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/audio"
+curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/cancel"</pre>
+<p>任务状态：queued → running → succeeded / failed / canceled。队列最多同时保留 8 个排队+运行任务（可调），满了返回 429。任务状态只在内存中，服务重启后旧任务号失效；已生成的文件仍在 data/outputs。也可以用命令行批量：<code>.venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav</code>。</p>
+<h2>限制与安全</h2>
+<ul>
+<li>单次 text 最长 4000 字符（超了 413）；单个上传音频最长 50 MB。</li>
+<li>每个 API Key（或同一 IP）每分钟最多 60 次生成请求，超过返回 429 + Retry-After。</li>
+<li>API Key 只在请求头 <code>X-API-Key</code> 或 <code>Authorization: Bearer</code> 里传；不再接受 URL 查询参数。服务端只保存 SHA-256 哈希和掩码，创建时显示一次的 secret 请自己保存好。</li>
+<li>当 --host 不是 127.0.0.1/::1/localhost 时，禁用 prompt_audio_path 和 emo_audio_path，output_dir 只能是 data 下的相对路径（不能是绝对路径或含 ..）。对外使用时务必开启 API Key 鉴权。</li>
+<li>生成成功会写入 data/history.jsonl；API 调用统计也持久化到 data/api-stats.json。</li>
 </ul>
 </main></body></html>'''
 
@@ -510,7 +653,7 @@ audio{width:100%;margin-top:12px;display:none}
     <table id="keysTable"><thead><tr><th>名称</th><th>Key</th><th>状态</th><th>使用次数</th><th>最近使用</th><th>操作</th></tr></thead>
     <tbody id="keysBody"><tr><td colspan="6" style="color:var(--muted)">正在读取 Key 列表…</td></tr></tbody></table>
   </div>
-  <p class="note">Key 以明文保存在本机 <code>data/api-keys.json</code>。停用或删除后，该 Key 立即失效。环境变量 <code>INDEXTTS_API_KEY</code> 若已设置也会生效（不在此列表中）。</p>
+  <p class="note">Key 只保存哈希和掩码（<code>data/api-keys.json</code>），创建时请保存好原文；停用或删除后立即失效。环境变量 <code>INDEXTTS_API_KEY</code> 若已设置也会生效（不在此列表中）。</p>
 </section>
 <section class="panel">
   <h2>输出设置</h2>
@@ -625,7 +768,7 @@ async function loadKeys(){
     var cb=$("requireKey"); cb.disabled=!!d.env_key_active; cb.checked=!!d.auth_required;
     var rows="";
     (d.keys||[]).forEach(function(k){
-      rows+="<tr class='keyrow'><td>"+esc(k.name)+"</td><td class='key-mask'>"+esc(k.key_masked)+"</td><td>"+(k.enabled?"<span class='kstatus'>启用</span>":"<span class='kstatus off'>停用</span>")+"</td><td>"+esc(k.use_count)+"</td><td>"+esc(k.last_used_at||"从未")+"</td><td><div class='acts'><button class='btn-small' data-kaction='reveal' data-kid='"+esc(k.id)+"'>显示/复制</button><button class='btn-small' data-kaction='toggle' data-kid='"+esc(k.id)+"'>"+(k.enabled?"停用":"启用")+"</button><button class='btn-small btn-danger' data-kaction='delete' data-kid='"+esc(k.id)+"'>删除</button></div></td></tr>";
+      rows+="<tr class='keyrow'><td>"+esc(k.name)+"</td><td class='key-mask'>"+esc(k.key_masked)+"</td><td>"+(k.enabled?"<span class='kstatus'>启用</span>":"<span class='kstatus off'>停用</span>")+"</td><td>"+esc(k.use_count)+"</td><td>"+esc(k.last_used_at||"从未")+"</td><td><div class='acts'><button class='btn-small' data-kaction='toggle' data-kid='"+esc(k.id)+"'>"+(k.enabled?"停用":"启用")+"</button><button class='btn-small btn-danger' data-kaction='delete' data-kid='"+esc(k.id)+"'>删除</button></div></td></tr>";
     });
     $("keysBody").innerHTML=rows||"<tr><td colspan='6' style='color:var(--muted)'>还没有 API Key。填写名称后点击「添加 Key」。</td></tr>";
   }catch(e){$("keysBody").innerHTML="<tr><td colspan='6' style='color:var(--bad)'>读取 Key 列表失败。</td></tr>";}
@@ -654,13 +797,6 @@ $("keysBody").addEventListener("click",async function(ev){
   var item=null; (keyData.keys||[]).forEach(function(k){if(k.id===id)item=k;});
   if(!item)return;
   try{
-    if(action==="reveal"){
-      var r=await fetch("/api/v1/admin/keys/"+encodeURIComponent(id)+"/reveal",{method:"POST"});
-      if(!r.ok){setKeyMsg("读取完整 Key 失败：HTTP "+r.status,true);return;}
-      var d=await r.json(); var box=$("keySecret"); box.style.display="block"; box.textContent="完整 API Key — "+item.name+"\n"+d.key;
-      try{await navigator.clipboard.writeText(d.key);setKeyMsg("完整 Key 已显示并复制到剪贴板。",false);}catch(e){setKeyMsg("完整 Key 已显示。请手动复制。",false);}
-      return;
-    }
     if(action==="toggle"){
       var want=!item.enabled;
       var fd=new FormData(); fd.append("enabled",want?"true":"false");
@@ -717,16 +853,19 @@ refresh(); setInterval(refresh,3000); loadKeys();
 
 def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "127.0.0.1", port: int = 7860) -> None:
     """Attach /api/v1 routes to the Gradio FastAPI app that is already running."""
-    global _REGISTERED, _KEY_STORE_PATH
+    global _REGISTERED, _KEY_STORE_PATH, _JOB_QUEUE, _STATS_PATH
     if _REGISTERED:
         return
     _REGISTERED = True
     root = Path(root)
     studio_data = data_root(root)
     studio_data.mkdir(parents=True, exist_ok=True)
+    loopback_only = str(host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
     _KEY_STORE_PATH = studio_data / "api-keys.json"
     tmp_root = studio_data / "outputs" / "api_tmp"
     tmp_root.mkdir(parents=True, exist_ok=True)
+    _STATS_PATH = studio_data / "api-stats.json"
+    _restore_stats()
 
     # Serialize all generation calls, including the WebUI's own gen_single.
     original_infer = tts.infer
@@ -754,6 +893,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             "env_key_active": bool(_env_key()),
             "managed_keys_enabled": enabled,
             "admin_local": _is_local_request(request),
+            "local_paths_allowed": loopback_only,
             "endpoint": "/api/v1/tts",
             "docs": "/api/v1/docs",
             "admin": "/api/v1/admin",
@@ -781,7 +921,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         return {
             "id": str(item.get("id", "")),
             "name": str(item.get("name", "")),
-            "key_masked": _key_masked(str(item.get("key", ""))),
+            "key_masked": str(item.get("key_masked") or "••••"),
             "enabled": bool(item.get("enabled", True)),
             "created_at": item.get("created_at", ""),
             "last_used_at": item.get("last_used_at"),
@@ -819,7 +959,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
 
         with _KEY_STORE_LOCK:
             data = _load_key_store()
-            if any(str(k.get("key", "")) == raw for k in data.get("keys", [])):
+            raw_hash = _hash_api_key(raw)
+            if any(str(k.get("key_hash", "")) == raw_hash for k in data.get("keys", [])):
                 raise HTTPException(status_code=409, detail="这个 API Key 已经存在，请换一个或直接管理已有 Key。")
             ids = {str(k.get("id", "")) for k in data.get("keys", [])}
             key_id = "key_" + secrets.token_hex(5)
@@ -828,7 +969,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             item = {
                 "id": key_id,
                 "name": name,
-                "key": raw,
+                # Only a digest + display mask are persisted. The raw secret is
+                # returned exactly once from this endpoint's response.
+                "key_hash": raw_hash,
+                "key_masked": _key_masked(raw),
                 "enabled": True,
                 "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "last_used_at": None,
@@ -860,14 +1004,6 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             item["enabled"] = bool(enabled)
             _save_key_store(data)
         return {"ok": True, "key": _public_key(item)}
-
-    @app.post("/api/v1/admin/keys/{key_id}/reveal")
-    def reveal_key(key_id: str, request: Request) -> dict:
-        _require_admin(request)
-        item = _find_key(_load_key_store(), key_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="找不到这个 API Key。")
-        return {"key": str(item.get("key", ""))}
 
     @app.post("/api/v1/admin/keys/{key_id}/delete")
     def delete_key(key_id: str, request: Request) -> dict:
@@ -940,9 +1076,13 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         do_sample: bool = Form(True),
     ) -> Response:
         _check_key(request)
+        _enforce_rate_limit(request)
+        _check_path_policy(loopback_only, prompt_audio_path, emo_audio_path, output_dir)
         text = (text or "").strip()
         if not text:
             raise HTTPException(status_code=422, detail="text 不能为空。")
+        if len(text) > MAX_TEXT_CHARS:
+            raise HTTPException(status_code=413, detail="text 过长：最多 " + str(MAX_TEXT_CHARS) + " 个字符。")
         lang = (lang or "ZH").strip().upper()
         if lang not in LANG_CODES:
             raise HTTPException(status_code=422, detail="lang 必须是 ZH / EN / JA / AR / ES 之一。")
@@ -1079,6 +1219,14 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 elapsed = time.time() - started
                 print("[Studio API] text_chars=" + str(len(text)) + " audio_sec=" + (str(round(seconds, 2)) if seconds else "?") + " elapsed_sec=" + str(round(elapsed, 1)), flush=True)
                 _record_call(len(text), lang, mode, seconds, elapsed)
+                try:
+                    studio_history.add_entry(studio_data, {
+                        "source": "api", "text": text, "lang": lang, "mode": mode,
+                        "duration_factor": float(duration_factor), "output_format": fmt,
+                        "output": str(final_path), "audio_seconds": seconds, "elapsed_seconds": round(elapsed, 2),
+                    })
+                except Exception as exc:
+                    print("[Studio API] history write failed: " + repr(exc), flush=True)
                 headers = {
                     "Content-Disposition": 'inline; filename="indextts-api.' + fmt + '"',
                     "Cache-Control": "no-store",
@@ -1098,5 +1246,271 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             _record_failure()
             print("[Studio API] unexpected error: " + repr(exc), flush=True)
             raise HTTPException(status_code=500, detail="IndexTTS API error: " + str(exc)[:500])
+
+    # ------------------------------------------------------------------
+    # Async jobs: POST /api/v1/jobs -> poll /api/v1/jobs/{id} -> /audio
+    # ------------------------------------------------------------------
+    job_root = studio_data / "jobs"
+    job_root.mkdir(parents=True, exist_ok=True)
+
+    def _run_tts_job(job_id: str, payload: dict, progress) -> dict:
+        """Executed by JobQueue's single worker thread."""
+        started = time.time()
+        work_dir = Path(str(payload.get("work_dir", "")))
+        wav_path = work_dir / "result.wav"
+        fmt = str(payload["output_format"])
+        try:
+            progress(0.01, "等待 GPU")
+            with _GENERATION_LOCK:
+                tts.gr_progress = progress
+                try:
+                    tts.infer(
+                        spk_audio_prompt=str(payload["prompt_path"]),
+                        text=str(payload["text"]),
+                        output_path=str(wav_path),
+                        lang=str(payload["lang"]),
+                        emo_audio_prompt=(str(payload["emo_audio_path"]) if payload.get("emo_audio_path") else None),
+                        emo_alpha=float(payload["emo_alpha"]),
+                        emo_vector=(list(payload["emo_vector"]) if payload.get("emo_vector") is not None else None),
+                        use_emo_text=False,
+                        emo_text=None,
+                        use_random=False,
+                        verbose=False,
+                        max_text_tokens_per_segment=int(payload["max_text_tokens_per_segment"]),
+                        duration_factor=float(payload["duration_factor"]),
+                        do_sample=bool(payload["do_sample"]),
+                        top_p=float(payload["top_p"]),
+                        top_k=(int(payload["top_k"]) if int(payload["top_k"]) > 0 else None),
+                        temperature=float(payload["temperature"]),
+                        length_penalty=float(payload["length_penalty"]),
+                        num_beams=int(payload["num_beams"]),
+                        repetition_penalty=float(payload["repetition_penalty"]),
+                        max_mel_tokens=int(payload["max_mel_tokens"]),
+                    )
+                finally:
+                    if getattr(tts, "gr_progress", None) is progress:
+                        tts.gr_progress = None
+            if not wav_path.is_file() or wav_path.stat().st_size < 100:
+                raise RuntimeError("IndexTTS did not produce an output WAV.")
+            progress(0.95, "导出音频")
+            final_path = studio_output.make_output_path(studio_data, payload.get("output_dir"), fmt)
+            studio_output.export_audio(wav_path, final_path, fmt)
+            seconds = None
+            try:
+                with wave.open(str(wav_path), "rb") as wf:
+                    seconds = wf.getnframes() / float(wf.getframerate())
+            except Exception:
+                pass
+            elapsed = time.time() - started
+            _record_call(len(str(payload["text"])), str(payload["lang"]), str(payload.get("mode", "")), seconds, elapsed)
+            try:
+                studio_history.add_entry(studio_data, {
+                    "source": "job", "job_id": job_id, "text": str(payload["text"]), "lang": str(payload["lang"]),
+                    "mode": str(payload.get("mode", "")), "duration_factor": float(payload["duration_factor"]),
+                    "output_format": fmt, "output": str(final_path), "audio_seconds": (None if seconds is None else round(seconds, 2)),
+                    "elapsed_seconds": round(elapsed, 2),
+                })
+            except Exception as exc:
+                print("[Studio API] history write failed: " + repr(exc), flush=True)
+            print("[Studio API] job " + job_id + " done: text_chars=" + str(len(str(payload["text"]))) + " elapsed_sec=" + str(round(elapsed, 1)), flush=True)
+            return {
+                "format": fmt,
+                "filename": final_path.name,
+                "audio_seconds": None if seconds is None else round(seconds, 2),
+                "elapsed_seconds": round(elapsed, 2),
+                "audio_url": "/api/v1/jobs/" + job_id + "/audio",
+                "_file": str(final_path),
+            }
+        except JobCancelled:
+            raise
+        except Exception:
+            _record_failure()
+            raise
+        finally:
+            shutil.rmtree(str(work_dir), ignore_errors=True)
+
+    try:
+        if _JOB_QUEUE is not None:
+            _JOB_QUEUE.close()
+    except Exception:
+        pass
+    _JOB_QUEUE = JobQueue(_run_tts_job, max_pending=MAX_PENDING_JOBS)
+
+    @app.post("/api/v1/jobs", summary="提交异步语音合成任务")
+    def create_job(
+        request: Request,
+        text: str = Form(..., description="要朗读的文本"),
+        prompt_audio: Optional[UploadFile] = File(None),
+        prompt_audio_path: Optional[str] = Form(None),
+        prompt_audios: Optional[list[UploadFile]] = File(None),
+        lang: str = Form("ZH"),
+        output_format: Optional[str] = Form(None),
+        output_dir: Optional[str] = Form(None),
+        emotion_mode: Optional[str] = Form(None),
+        emo_audio: Optional[UploadFile] = File(None),
+        emo_audio_path: Optional[str] = Form(None),
+        emo_vector: Optional[str] = Form(None),
+        emo_alpha: float = Form(0.65),
+        duration_factor: float = Form(1.0),
+        max_text_tokens_per_segment: int = Form(120),
+        top_p: float = Form(0.8),
+        top_k: int = Form(30),
+        temperature: float = Form(0.8),
+        length_penalty: float = Form(0.0),
+        num_beams: int = Form(3),
+        repetition_penalty: float = Form(10.0),
+        max_mel_tokens: int = Form(1500),
+        do_sample: bool = Form(True),
+    ) -> JSONResponse:
+        _check_key(request)
+        _enforce_rate_limit(request)
+        _check_path_policy(loopback_only, prompt_audio_path, emo_audio_path, output_dir)
+        text = (text or "").strip()
+        if not text:
+            raise HTTPException(status_code=422, detail="text 不能为空。")
+        if len(text) > MAX_TEXT_CHARS:
+            raise HTTPException(status_code=413, detail="text 过长：最多 " + str(MAX_TEXT_CHARS) + " 个字符。")
+        lang = (lang or "ZH").strip().upper()
+        if lang not in LANG_CODES:
+            raise HTTPException(status_code=422, detail="lang 必须是 ZH / EN / JA / AR / ES 之一。")
+        if not (0.5 <= duration_factor <= 2.0):
+            raise HTTPException(status_code=422, detail="duration_factor 必须在 0.5 到 2.0 之间。")
+        if not (0.0 <= emo_alpha <= 1.0):
+            raise HTTPException(status_code=422, detail="emo_alpha 必须在 0.0 到 1.0 之间。")
+        if max_text_tokens_per_segment < 20:
+            raise HTTPException(status_code=422, detail="max_text_tokens_per_segment 必须 >= 20。")
+        if not (0.0 <= top_p <= 1.0) or temperature <= 0.0 or num_beams < 1:
+            raise HTTPException(status_code=422, detail="top_p / temperature / num_beams 参数超出范围。")
+
+        settings = studio_output.load_settings(studio_data)
+        try:
+            fmt = studio_output.normalize_format(output_format or settings.get("default_output_format", "wav"))
+            studio_output.resolve_output_dir(studio_data, output_dir)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="输出设置无效：" + str(exc))
+
+        mode = (emotion_mode or "auto").strip().lower()
+        if mode not in ("auto", "same", "reference", "vector"):
+            raise HTTPException(status_code=422, detail="emotion_mode 必须是 same / reference / vector（或留空自动判断）。")
+        vec = _parse_vector(emo_vector)
+        if mode == "auto":
+            if vec is not None:
+                mode = "vector"
+            elif emo_audio is not None or (emo_audio_path and emo_audio_path.strip()):
+                mode = "reference"
+            else:
+                mode = "same"
+        if mode == "vector" and vec is None:
+            raise HTTPException(status_code=422, detail="emotion_mode=vector 时必须提供 emo_vector。")
+        if mode == "reference" and emo_audio is None and not (emo_audio_path and emo_audio_path.strip()):
+            raise HTTPException(status_code=422, detail="emotion_mode=reference 时必须提供 emo_audio 或 emo_audio_path。")
+        multi_prompt = list(prompt_audios or [])
+        if prompt_audio is None and not multi_prompt and not (prompt_audio_path and prompt_audio_path.strip()):
+            raise HTTPException(status_code=422, detail="请提供 prompt_audio、prompt_audios 或多个文件，或 prompt_audio_path 本机路径。")
+        if mode == "vector" and hasattr(tts, "normalize_emo_vec"):
+            vec = list(tts.normalize_emo_vec(vec, apply_bias=True))
+
+        job_dir = job_root / ("req_" + uuid.uuid4().hex)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if multi_prompt:
+                candidates = []
+                for ci, up in enumerate(multi_prompt):
+                    cp = _save_upload(up, job_dir, "candidate_" + str(ci + 1))
+                    ci_info = studio_voice.analyze_audio(cp)
+                    if ci_info.get("ok"):
+                        candidates.append((float(ci_info.get("score", 0)), ci, cp, up.filename or cp.name))
+                if not candidates:
+                    raise HTTPException(status_code=422, detail="prompt_audios 中没有可解析的音频。")
+                best = max(candidates, key=lambda x: (x[0], -x[1]))
+                prompt_path = best[2]
+            elif prompt_audio is not None:
+                prompt_path = _save_upload(prompt_audio, job_dir, "prompt")
+            else:
+                prompt_path = _resolve_file(prompt_audio_path, "prompt_audio_path", root)
+            if prompt_path is None:
+                raise HTTPException(status_code=422, detail="缺少参考音色音频。")
+            emo_path: Optional[Path] = None
+            if mode == "reference":
+                if emo_audio is not None:
+                    emo_path = _save_upload(emo_audio, job_dir, "emotion")
+                else:
+                    emo_path = _resolve_file(emo_audio_path, "emo_audio_path", root)
+            payload = {
+                "text": text, "lang": lang, "mode": mode, "prompt_path": str(prompt_path),
+                "emo_audio_path": (str(emo_path) if emo_path is not None else None),
+                "emo_vector": (list(vec) if mode == "vector" and vec is not None else None),
+                "emo_alpha": float(emo_alpha), "duration_factor": float(duration_factor),
+                "max_text_tokens_per_segment": int(max_text_tokens_per_segment),
+                "do_sample": bool(do_sample), "top_p": float(top_p), "top_k": int(top_k),
+                "temperature": float(temperature), "length_penalty": float(length_penalty),
+                "num_beams": int(num_beams), "repetition_penalty": float(repetition_penalty),
+                "max_mel_tokens": int(max_mel_tokens), "output_format": fmt,
+                "output_dir": (output_dir or ""), "work_dir": str(job_dir),
+            }
+            summary = {
+                "text_chars": len(text), "preview": text[:60], "lang": lang, "mode": mode,
+                "output_format": fmt, "prompt": prompt_path.name,
+            }
+            try:
+                job = _JOB_QUEUE.submit(payload, summary)
+            except JobQueueFull as exc:
+                raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "10"})
+        except Exception:
+            shutil.rmtree(str(job_dir), ignore_errors=True)
+            raise
+        return JSONResponse(
+            status_code=202,
+            content=job,
+            headers={"Location": "/api/v1/jobs/" + job["id"], "Retry-After": "2"},
+        )
+
+    @app.get("/api/v1/jobs", summary="列出最近的任务")
+    def list_jobs(request: Request, limit: int = 20) -> dict:
+        _check_key(request)
+        limit = max(1, min(int(limit), 100))
+        return {"jobs": _JOB_QUEUE.list(limit), **_JOB_QUEUE.counts()}
+
+    @app.get("/api/v1/jobs/{job_id}", summary="查询任务状态与进度")
+    def get_job(job_id: str, request: Request) -> dict:
+        _check_key(request)
+        try:
+            return _JOB_QUEUE.get(job_id)
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="找不到这个任务。")
+
+    @app.post("/api/v1/jobs/{job_id}/cancel", summary="取消排队/运行中的任务")
+    def cancel_job(job_id: str, request: Request) -> dict:
+        _check_key(request)
+        try:
+            return _JOB_QUEUE.cancel(job_id)
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="找不到这个任务。")
+
+    @app.get("/api/v1/jobs/{job_id}/audio", summary="获取异步任务生成的音频")
+    def get_job_audio(job_id: str, request: Request) -> Response:
+        _check_key(request)
+        try:
+            snap = _JOB_QUEUE.get(job_id)
+        except JobNotFound:
+            raise HTTPException(status_code=404, detail="找不到这个任务。")
+        if snap["status"] != "succeeded":
+            raise HTTPException(status_code=409, detail="任务还没有成功完成，当前状态：" + snap["status"])
+        raw = _JOB_QUEUE.raw_result(job_id) or {}
+        path = Path(str(raw.get("_file", "")))
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="任务输出文件不存在。")
+        fmt = str(raw.get("format", "wav"))
+        media_type = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}.get(fmt, "application/octet-stream")
+        headers = {
+            "Content-Disposition": 'inline; filename="' + str(raw.get("filename", "indextts-job." + fmt)) + '"',
+            "Cache-Control": "no-store",
+            "X-Indextts-Format": fmt,
+        }
+        if raw.get("audio_seconds") is not None:
+            headers["X-Indextts-Seconds"] = str(raw["audio_seconds"])
+        if raw.get("elapsed_seconds") is not None:
+            headers["X-Indextts-Elapsed"] = str(raw["elapsed_seconds"])
+        return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
 
     print("[Studio API] REST API ready at http://" + host + ":" + str(port) + "/api/v1/tts", flush=True)

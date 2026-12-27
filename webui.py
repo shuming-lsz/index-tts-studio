@@ -16,6 +16,7 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
 sys.path.append(os.path.join(current_dir, "indextts"))
 
+from studio import history as studio_history
 from studio import output as studio_out
 from studio import paths as studio_paths
 from studio import voice as studio_voice
@@ -747,6 +748,14 @@ def gen_single(emo_control_method,prompt, text,
             pass
     # Cache this generated file for playback even when it was saved outside the installation.
     preview_path = output_audio.move_resource_to_block_cache(final_output_path)
+    try:
+        studio_history.add_entry(STUDIO_DATA_DIR, {
+            "source": "ui", "text": text, "lang": (lang_choice or "ZH") if IS_V25 else "",
+            "mode": str(emo_control_method), "duration_factor": float(duration_factor),
+            "output_format": output_format, "output": str(final_output_path),
+        })
+    except Exception as exc:
+        print("[Studio] history write failed: " + repr(exc), flush=True)
     return gr.update(value=preview_path, visible=True), gr.update(value=str(final_output_path))
 
 def save_default_output_settings(output_dir, output_format):
@@ -756,6 +765,40 @@ def save_default_output_settings(output_dir, output_format):
         return "已保存默认输出设置：" + str(resolved) + " · " + saved["default_output_format"]
     except Exception as exc:
         return "保存失败：" + html.escape(str(exc))
+
+
+def _history_choices(limit=15):
+    choices = []
+    for item in studio_history.recent(STUDIO_DATA_DIR, limit):
+        text = str(item.get("text", "")).replace("\n", " ").strip()
+        if len(text) > 32:
+            text = text[:32] + "…"
+        stamp = str(item.get("time", ""))[5:16]
+        label = (stamp + " · " + (text or "（无文本）") + " · " + str(item.get("lang") or "")) if stamp else (text or "（无文本）")
+        choices.append((label, str(item.get("id", ""))))
+    return choices
+
+
+def refresh_history():
+    choices = _history_choices()
+    note = ("已载入 " + str(len(choices)) + " 条历史记录（保存在 data/history.jsonl）。选择一条后点“填入所选历史”。") if choices else "还没有生成历史。生成一次语音后这里会记录。"
+    return gr.update(choices=choices, value=None), note
+
+
+def load_history(history_id):
+    item = studio_history.find(STUDIO_DATA_DIR, history_id) if history_id else None
+    if item is None:
+        return gr.update(), gr.update(), gr.update(), "未找到所选历史记录。"
+    text = str(item.get("text", ""))
+    lang = str(item.get("lang") or "ZH")
+    if IS_V25 and lang not in ("ZH", "EN", "JA", "AR", "ES"):
+        lang = "ZH"
+    try:
+        duration = max(0.5, min(2.0, float(item.get("duration_factor") or 1.0)))
+    except (TypeError, ValueError):
+        duration = 1.0
+    return (gr.update(value=text), gr.update(value=lang), gr.update(value=duration),
+            "已填入所选历史：台词、语言和时长系数。")
 
 
 def _voice_library_root(preset_name):
@@ -1253,6 +1296,12 @@ with gr.Blocks(
                         type="values",
                         components=example_components,
                     )
+                with gr.Accordion("生成历史 · 一键复用", open=False, elem_classes=["studio-setting"]):
+                    history_note = gr.Markdown(_history_choices() and "最近生成记录；选择后点“填入所选历史”。" or "还没有生成历史。生成一次语音后这里会记录。")
+                    history_picker = gr.Dropdown(label="选择一条历史", choices=_history_choices(), value=None)
+                    with gr.Row():
+                        history_reuse_btn = gr.Button("填入所选历史（台词 / 语言 / 时长）", size="sm")
+                        history_refresh_btn = gr.Button("刷新历史", size="sm")
 
 
         with gr.Tab("音色档案", id="voices", elem_id="studio-voices") as voices_tab:
@@ -1763,7 +1812,7 @@ with gr.Blocks(
     voice_use_selected_btn.click(use_selected_voice_reference, inputs=[manage_preset_dropdown, voice_choice], outputs=[voice_lib_status, preset_details_markdown])
     voice_delete_btn.click(delete_voice_reference, inputs=[manage_preset_dropdown, voice_choice], outputs=[voice_lib_status, voice_choice, preset_details_markdown])
 
-    gen_button.click(gen_single,
+    gen_event = gen_button.click(gen_single,
                      inputs=[emo_control_method,prompt_audio, input_text_single,
                             lang_dropdown,
                             emo_upload, emo_weight,
@@ -1776,6 +1825,10 @@ with gr.Blocks(
                              *advanced_params,
                      ],
                      outputs=[output_audio, output_path_display])
+    gen_event.then(refresh_history, outputs=[history_picker, history_note])
+    history_reuse_btn.click(load_history, inputs=[history_picker],
+                            outputs=[input_text_single, lang_dropdown, duration_factor, history_note])
+    history_refresh_btn.click(refresh_history, outputs=[history_picker, history_note])
 
 
 
