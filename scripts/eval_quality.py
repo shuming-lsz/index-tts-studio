@@ -64,8 +64,8 @@ def load_cases(path: str | Path | None = None) -> list[dict]:
         mode = case.get('emotion_mode', 'same')
         if mode not in ('same', 'vector', 'reference'):
             raise ValueError(f'{cases_path}:{line_no}: bad emotion_mode {mode!r}')
-        if not (ROOT / str(case.get('prompt') or '')).is_file():
-            raise ValueError(f'{cases_path}:{line_no}: prompt file missing: {case.get("prompt")}')
+        if not str(case.get('prompt') or '').strip():
+            raise ValueError(f'{cases_path}:{line_no}: missing prompt path')
         if mode == 'vector':
             vector = case.get('emo_vector')
             if not isinstance(vector, dict) or not vector:
@@ -76,8 +76,8 @@ def load_cases(path: str | Path | None = None) -> list[dict]:
             if any((not isinstance(v, (int, float))) or not math.isfinite(float(v)) or not 0 <= float(v) <= 1 for v in vector.values()):
                 raise ValueError(f'{cases_path}:{line_no}: emotion values must be 0..1')
         if mode == 'reference':
-            if not (ROOT / str(case.get('emo_audio') or '')).is_file():
-                raise ValueError(f'{cases_path}:{line_no}: emo_audio missing')
+            if not str(case.get('emo_audio') or '').strip():
+                raise ValueError(f'{cases_path}:{line_no}: reference case needs emo_audio')
         cases.append(case)
     if not cases:
         raise ValueError(f'{cases_path}: no cases')
@@ -241,6 +241,12 @@ def command_generate(args: argparse.Namespace) -> int:
         cases = cases[: args.limit]
     if not cases:
         raise SystemExit('No cases selected.')
+    missing_audio = sorted({
+        path for case in cases for key in ('prompt', 'emo_audio') if case.get(key)
+        for path in [str(case[key])] if not (ROOT / path).is_file()
+    })
+    if missing_audio:
+        raise SystemExit('Missing example audio (start the Studio once so the upstream examples downloader can fetch it): ' + ', '.join(missing_audio))
     run_dir = _run_dir_from_args(args)
     manifest_path = run_dir / 'manifest.json'
     audio_dir = run_dir / 'audio'

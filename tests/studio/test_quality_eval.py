@@ -14,7 +14,8 @@ def test_fixed_quality_cases_cover_five_languages_and_modes():
     assert len({c['id'] for c in cases}) == len(cases)
     tags = {tag for c in cases for tag in c.get('tags', [])}
     assert {'official', 'emotion', 'long', 'numbers', 'polyphone', 'speed', 'question'} <= tags
-    assert all((eq.ROOT / c['prompt']).is_file() for c in cases)
+    assert all(c['prompt'].startswith('examples/voice_') for c in cases)
+    assert all((c.get('emo_audio') or '').startswith('examples/') for c in cases if c['emotion_mode'] == 'reference')
     assert sum(c['lang'] == 'ZH' for c in cases) == 11
 
 
