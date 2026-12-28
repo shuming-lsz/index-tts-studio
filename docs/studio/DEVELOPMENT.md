@@ -292,4 +292,12 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 
 - 句尾人工试听确认：003/016/020/023 四条全部通过，120ms 留白“不突兀、不拖沓、无截断或破音”。确认原件归档 `evals/quality/baselines/0.1.2/tailfix_confirmation.md`。`TAIL_SILENCE_MS=120` 可保留。
 - 强情感 A/B：见 `evals/quality/experiments/emotion_guard_0.1.3/README.md`、`cases.jsonl`、`emotion_ab_summary.json`；3 个问题样本 × 3 档强度 × 3 次采样。初步：007 happy 0.8→0.45 时 WavLM 相似度 0.835→0.883、F0 漂移 +13.9→+7.8st，方向一致；020 melancholic 0.8→0.6 时 0.828→0.849、F0 -7.7→-5.0st，0.6 为折中候选；024 情感参考 alpha 0.8→0.65 指标基本不动，0.5 虽把 F0 降到 -4.9st 但 WavLM 降到 0.800，**降权不能确认解决**。
-- A/B 结论：不要做全局硬上限（001/008/012 高强度但评分好）；n=3 波动较大（WavLM 范围可差约 0.09–0.10），需要把候选强度交给真人再听情感是否够；024 需模型层 F0/说话人锚定或明确提示避开跨音域组合。仍无 0.1.3、未重打 ZIP。
+- A/B 结论：不要做全局硬上限（001/008/012 高强度但评分好）；n=3 波动较大（WavLM 范围可差约 0.09–0.10），需要把候选强度交给真人再听情感是否够；024 需模型层 F0/说话人锚定或明确提示避开跨音域组合。人工 A/B 结果出来后按 0.1.3 发版（见下节）。
+
+## 0.1.3 定稿与便携包（2026-12-28 晚）
+
+- 人工 A/B 盲听结果：第1组（007 JA happy）最佳 **A = happy 0.45**，评分 5/4/5；第2组（020 ES melancholic）最佳 **C = melancholic 0.60**，4/4/4；第3组（024 ZH 情感参考）最佳折中 **C = alpha 0.65**，3/4/4。原件 `evals/quality/experiments/emotion_guard_0.1.3/human_ab_report.md`、`human_ab_ratings.csv`。
+- 采纳：默认 `emo_alpha=0.65` 不改，不做全局硬上限；向量易漂移时把权重降到约 0.45–0.60 再听；跨性别/跨音域时尽量选同性别或音域相近的情感参考。UI 五语种提示/API 文档/使用说明同步补这条。024 的跨音域 F0 牵引是已知局限，模型层锚定留待后续。
+- 版本：`studio.__version__`、`version_info.txt`、`installer.iss`、`build_installer.ps1` 和版本断言到 0.1.3；`IndexTTS 2.5.exe` 重新构建/签名，FileVersion=ProductVersion=0.1.3。
+- 暂存包：以 0.1.2 便携包为底座，覆盖 `0bb7658` 之后源码并补 `.venv` 的 `zhconv`。env_check 通过；20 个模型文件 SHA256 通过；73 passed, 2 skipped；start-portable health ok、UI/文档新提示出现、同步 TTS 4.87s WAV；真实模型 E2E 2 passed in 40.27s（同步 3.510s、异步 1.676s）。
+- 便携包文件 `dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip` 的最终大小与 SHA-256 见 `dist\SHA256SUMS.txt`；旧的 0.1.2 ZIP 作废。
