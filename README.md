@@ -8,6 +8,7 @@
 
 - 版本：**0.1.3**
 - 便携包：`dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip`（约 9.57 GiB，本目录是本地发布目录，不进 Git）
+- 百度网盘下载：[IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip](https://pan.baidu.com/s/1Wm0B1pwXJRxjU9EVpdSiaw?pwd=1234) · 提取码 `1234`（ZIP 超过 GitHub 单附件 2 GiB 上限，故走网盘）
 - SHA-256：`50994934b7519c56c3ecda816a8ccfecb2ba188cca45a9c97c1d8d32449ca932`
 - 权威状态、验证范围与已知局限：[docs/studio/CURRENT.md](docs/studio/CURRENT.md)
 - 变更与使用：[0.1.3 便携版说明](docs/studio/0.1.3便携版说明.md) · [使用说明](docs/studio/使用说明.md) · [接口文档](docs/studio/接口文档.md)

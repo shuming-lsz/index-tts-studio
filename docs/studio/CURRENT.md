@@ -10,6 +10,7 @@
 - 交付文件：`dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip`
 - 大小：**10,279,922,739 字节**（约 9.574 GiB）
 - SHA-256：`50994934b7519c56c3ecda816a8ccfecb2ba188cca45a9c97c1d8d32449ca932`
+- 百度网盘下载：[IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip](https://pan.baidu.com/s/1Wm0B1pwXJRxjU9EVpdSiaw?pwd=1234) · 提取码 `1234`（下载后核对大小与 SHA-256）
 - dist 哈希清单：`dist\SHA256SUMS.txt`（dist 是本地发布目录，不在 Git 里）
 - 详细说明：[0.1.3 便携版说明](0.1.3便携版说明.md)；操作：[使用说明](使用说明.md)；接口：[接口文档](接口文档.md)
 

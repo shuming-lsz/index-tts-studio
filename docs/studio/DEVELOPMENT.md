@@ -310,4 +310,5 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 脚本自身验证：在源码目录以 `--zip dist\...zip --skip-manifest` 实跑，ZIP 哈希/环境/模型/73 passed/真实 E2E 全部 PASS；SHA256SUMS 逻辑另做通过/篡改双例。真正另一台干净电脑尚未验收，脚本也不启动 GUI，需按报告人工清单确认。
 - 新增 `docs/studio/LICENSE_AND_VOICE_NOTES.md`：中英文营收门槛差异、商业许可、保留许可/修改声明、禁止用途、声音授权提醒；不是律师意见，也未做完整第三方 NOTICE 审计。确认 0.1.3 ZIP 内有根 LICENSE/LICENSE_ZH.txt/DISCLAIMER 和 checkpoints\LICENSE。
 - 0.1.3 ZIP 与哈希不变（本收尾的文档/验收工具是仓库和桌面补充，不在原 ZIP 中）。
+- 发布下载：GitHub Release 正文、README、CURRENT、0.1.3 说明加入用户提供的百度网盘链接（提取码 1234）。曾完成六卷拆分并校验拼回哈希，但实测 GitHub 单连接上传仅约 0.16MB/s（39 分钟 23%），已取消并删除未完成附件与临时资产；改走网盘。
 - GitHub 首页：原上游 IndexTTS README 用 `git mv` 保留为根 `README_UPSTREAM.md`；根 `README.md` 改为 Studio 0.1.3 入口（状态/哈希、功能、快速开始、验证、许可与上游链接），避免访客误以为这是官方 IndexTTS 的 README。`docs/README_*.md` 的 English 链接同步指向 `README_UPSTREAM.md`。
