@@ -110,5 +110,6 @@
   "情感向量": "Vector de emociones",
   "语言": "Idioma",
   "音色提示：建议情感权重从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。": "Consejo de timbre: empieza con un peso de emoción de 0.65 o menos. Por encima de 0.7 puede cambiar el tono o el timbre, sobre todo si la referencia emocional tiene un registro muy distinto.",
-  "音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；建议先从中等强度试听。": "Consejo de timbre: los vectores de emoción con pesos altos pueden subir o bajar el tono y reducir la similitud del timbre. Empieza con intensidades moderadas y escucha primero."
+  "音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；建议先从中等强度试听。": "Consejo de timbre: los vectores de emoción con pesos altos pueden subir o bajar el tono y reducir la similitud del timbre. Empieza con intensidades moderadas y escucha primero.",
+  "尽量选用同性别或音域相近的情感参考音频；跨性别/跨音域时，即使 0.65 也可能拉偏音高。": "Elige una referencia emocional del mismo género o de un registro vocal similar. Entre géneros o registros muy distintos, incluso 0.65 puede desviar el tono."
 }

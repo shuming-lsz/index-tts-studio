@@ -1,11 +1,11 @@
-IndexTTS Studio 0.1.2 — 便携版（Windows x64）
+IndexTTS Studio 0.1.3 — 便携版（Windows x64）
 ================================================
 
 这是已经配置好的整套软件，不是安装器。解压后直接运行，无需安装。
 
 使用方法：
   1. 把 ZIP 内的整个文件夹解压到有约 20GB 可用空间的磁盘，例如
-     D:\IndexTTS-Studio-0.1.2-Portable。不要在压缩包预览窗口里直接运行。
+     D:\IndexTTS-Studio-0.1.3-Portable。不要在压缩包预览窗口里直接运行。
   2. 首次启动请双击本目录的 start-portable.cmd。
      它会把 .venv 的 Python 路径改到当前解压目录，然后启动 IndexTTS Studio 窗口。
   3. 首次启动成功以后，也可以直接双击 IndexTTS 2.5.exe。

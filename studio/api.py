@@ -560,7 +560,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 <tr><td>可选生成参数</td><td>top_p=0.8, top_k=30, temperature=0.8, num_beams=3, repetition_penalty=10.0, max_mel_tokens=1500, max_text_tokens_per_segment=120, do_sample=true, length_penalty=0</td><td>一般用默认值即可。</td></tr>
 </table>
 
-<p class="note">音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；强情感参考或高 emo_alpha 也可能让音色偏离。建议先从 0.65 或中等强度开始试听，跨音域参考音色尤其谨慎提高权重。</p>
+<p class="note">音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；强情感参考或高 emo_alpha 也可能让音色偏离。建议先从 0.65 或中等强度开始试听；跨性别/跨音域时尽量选用同性别或音域相近的情感参考音频，因为即使 0.65 也可能拉偏音高。</p>
 
 <h3>curl 示例（PowerShell，一行执行）</h3>
 <pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=你好，这是一段通过 API 生成的语音。" -F "prompt_audio=@D:\AI工具\index-tts\examples\voice_03.wav" -F "lang=ZH" -F "emotion_mode=same" -o output.wav</pre>

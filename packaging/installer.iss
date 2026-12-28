@@ -5,7 +5,7 @@
 ; is left in place by the uninstaller.
 
 #define MyAppName "IndexTTS Studio"
-#define MyAppVersion "0.1.2"
+#define MyAppVersion "0.1.3"
 #define MyAppExeName "IndexTTS 2.5.exe"
 
 [Setup]
@@ -37,8 +37,8 @@ RestartApplications=no
 AllowNoIcons=yes
 MinVersion=10.0
 SetupLogging=yes
-VersionInfoVersion=0.1.2.0
-VersionInfoProductVersion=0.1.2
+VersionInfoVersion=0.1.3.0
+VersionInfoProductVersion=0.1.3
 VersionInfoDescription=IndexTTS Studio installer
 VersionInfoProductName=IndexTTS Studio
 

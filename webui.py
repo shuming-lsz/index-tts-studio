@@ -1157,6 +1157,7 @@ with gr.Blocks(
                             with gr.Row():
                                 emo_upload = gr.Audio(label=i18n("上传情感参考音频"), type="filepath")
                             gr.Markdown(i18n("音色提示：建议情感权重从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。"))
+                            gr.Markdown(i18n("尽量选用同性别或音域相近的情感参考音频；跨性别/跨音域时，即使 0.65 也可能拉偏音高。"))
 
                         # 情感随机采样
                         with gr.Row(visible=False) as emotion_randomize_group:

@@ -51,11 +51,11 @@ def test_installer_script_is_offline_per_user_and_keeps_data():
 def test_signed_release_metadata_and_slim_installer_config():
     import studio
 
-    assert studio.__version__ == "0.1.2"
+    assert studio.__version__ == "0.1.3"
     installer = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8-sig")
     assert "AppPublisher=圆环科技部" in installer
     assert "VersionInfoCompany=圆环科技部" in installer
-    assert "#define MyAppVersion \"0.1.2\"" in installer
+    assert "#define MyAppVersion \"0.1.3\"" in installer
     assert "Compression=zip/1" in installer
     assert "SolidCompression=no" in installer
     assert 'Excludes: "*.lib,*.h,*.hpp,*.pdb"' in installer
@@ -63,7 +63,7 @@ def test_signed_release_metadata_and_slim_installer_config():
     assert "sign_release.ps1" in installer and "packaging\\signing\\*" in installer
     info = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
     assert "'CompanyName', '圆环科技部'" in info
-    assert "filevers=(0, 1, 2, 0)" in info and "prodvers=(0, 1, 2, 0)" in info
+    assert "filevers=(0, 1, 3, 0)" in info and "prodvers=(0, 1, 3, 0)" in info
     assert (ROOT / "packaging" / "sign_release.ps1").is_file()
     assert (ROOT / "packaging" / "signing" / "yuanhuan-code-signing.cer").is_file()
     assert (ROOT / "packaging" / "signing" / "cert-thumbprint.txt").is_file()
