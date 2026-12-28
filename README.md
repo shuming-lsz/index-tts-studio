@@ -9,7 +9,7 @@
 
 [简体中文](docs/README_zh.md) | English | [日本語](docs/README_ja.md) | [Español](docs/README_es.md) | [العربية](docs/README_ar.md)
 
-> **本地工作台分叉说明**：本仓库的 `studio` 分支是自用的 IndexTTS 2.5 声音工作室（原生窗口启动器、音色档案、REST API 等）。使用请看 [使用说明](docs/studio/使用说明.md)，开发请看 [DEVELOPMENT](docs/studio/DEVELOPMENT.md)。下方为上游 README。
+> **本地工作台分叉说明**：本仓库的 `studio` 分支是自用的 IndexTTS 2.5 声音工作室（原生窗口启动器、音色档案、REST API 等）。当前版本、哈希与已知局限请看 **[当前状态](docs/studio/CURRENT.md)**；使用请看 [使用说明](docs/studio/使用说明.md)，开发请看 [DEVELOPMENT](docs/studio/DEVELOPMENT.md)。下方为上游 README。
 
 [![GitHub Stars](https://img.shields.io/github/stars/index-tts/index-tts?style=flat&logo=github)](https://github.com/index-tts/index-tts/stargazers)
 [![arXiv](https://img.shields.io/badge/arXiv-2601.03888-b31b1b?logo=arxiv)](https://arxiv.org/abs/2601.03888)

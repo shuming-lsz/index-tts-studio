@@ -233,7 +233,7 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 ### 0.1.1 验证与遗留
 
 - 源码目录 CPU 测试：55 passed, 2 skipped（skip 的两个是真实模型测试，需 `scripts\test_real_model.cmd`）。
-- 安装态测试/自检/真实模型验收：见最终交付报告 `docs/studio/0.1.1交付报告.md` 与 `dev-artifacts/`。
+- 安装态测试/自检/真实模型验收：见最终交付报告 `docs/studio/archive/0.1.1交付报告.md` 与 `dev-artifacts/`。
 - 遗留：未取得公共可信签名；未在 VMware 内安装（登录受阻）；未做主观盲听音质评分；CUDA 仍然只在 RTX 4060 Laptop 8GB 上验证。
 
 ## 2026-12-28：安全、并发与清理修复（源码态；未重打包）
@@ -301,3 +301,12 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 版本：`studio.__version__`、`version_info.txt`、`installer.iss`、`build_installer.ps1` 和版本断言到 0.1.3；`IndexTTS 2.5.exe` 重新构建/签名，FileVersion=ProductVersion=0.1.3。
 - 暂存包：以 0.1.2 便携包为底座，覆盖 `0bb7658` 之后源码并补 `.venv` 的 `zhconv`。env_check 通过；20 个模型文件 SHA256 通过；73 passed, 2 skipped；start-portable health ok、UI/文档新提示出现、同步 TTS 4.87s WAV；真实模型 E2E 2 passed in 40.27s（同步 3.510s、异步 1.676s）。
 - 最终 ZIP：`dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip`，**10,279,922,739 字节**，SHA-256 `50994934b7519c56c3ecda816a8ccfecb2ba188cca45a9c97c1d8d32449ca932`，`7z t` Everything is Ok（34,678 文件 / 4,419 目录）。全量解压到带空格新路径 `D:\IndexTTS Portable Test 0.1.3` 后包内 SHA256SUMS 34,676 条 0 missing / 0 mismatch，env_check 通过，pytest 73 passed / 2 skipped（19.87s），start-portable 重定位 home 成功并 health ok，TTS HTTP 200 返回 5.66s WAV。旧 0.1.2 ZIP 已删除。
+
+
+## 0.1.3 发布后收尾（2026-12-28）
+
+- 新增唯一当前状态页 `docs/studio/CURRENT.md`；0.1.1/0.1.2 交付文档用 `git mv` 移入 `docs/studio/archive/` 并修正链接。README、使用说明统一指向 CURRENT。
+- 新增干净电脑验收工具 `scripts/clean_machine_acceptance.py` / `.cmd`：检查 0.1.3 版本、ZIP 大小/SHA-256、包内 34,676 条 SHA256SUMS、env_check、20 个模型哈希、pytest、真实模型 E2E，并把 JSON/Markdown/日志写桌面。指南 `docs/studio/CLEAN_MACHINE_ACCEPTANCE.md`；桌面副本 `C:\Users\Administrator\Desktop\IndexTTS 0.1.3 干净电脑验收工具`。
+- 脚本自身验证：在源码目录以 `--zip dist\...zip --skip-manifest` 实跑，ZIP 哈希/环境/模型/73 passed/真实 E2E 全部 PASS；SHA256SUMS 逻辑另做通过/篡改双例。真正另一台干净电脑尚未验收，脚本也不启动 GUI，需按报告人工清单确认。
+- 新增 `docs/studio/LICENSE_AND_VOICE_NOTES.md`：中英文营收门槛差异、商业许可、保留许可/修改声明、禁止用途、声音授权提醒；不是律师意见，也未做完整第三方 NOTICE 审计。确认 0.1.3 ZIP 内有根 LICENSE/LICENSE_ZH.txt/DISCLAIMER 和 checkpoints\LICENSE。
+- 0.1.3 ZIP 与哈希不变（本收尾的文档/验收工具是仓库和桌面补充，不在原 ZIP 中）。
