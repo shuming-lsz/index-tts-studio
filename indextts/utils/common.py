@@ -103,6 +103,28 @@ def fade_out_tail(wav, sampling_rate, fade_ms=TAIL_FADE_MS):
     return out
 
 
+# 生成末尾至少保留的静音。0.1.2 盲听里 003/016/020/023 的句尾几乎无留白，
+# 加上 fade_out_tail 的 20ms 斜坡后仍有收束过急的感觉。120ms 约 2646 个采样
+# (22.05kHz)，不改变正文时长，只给播放器/下一段留出自然缓冲。
+TAIL_SILENCE_MS = 120.0
+
+
+def append_tail_silence(wav, sampling_rate, silence_ms=TAIL_SILENCE_MS):
+    """在成品末尾追加纯数字静音，不修改传入张量。
+
+    Called after fade_out_tail on the final waveform, not on every low-VRAM
+    segment. Works for (channels, samples) float or int tensors and preserves
+    dtype/device.
+    """
+    if wav.numel() == 0 or silence_ms <= 0:
+        return wav
+    n = int(sampling_rate * silence_ms / 1000.0)
+    if n <= 0:
+        return wav
+    pad = torch.zeros((*wav.shape[:-1], n), dtype=wav.dtype, device=wav.device)
+    return torch.cat([wav, pad], dim=-1)
+
+
 def load_audio(audiopath, sampling_rate):
     audio, sr = torchaudio.load(audiopath)
     # print(f"wave shape: {audio.shape}, sample_rate: {sr}")

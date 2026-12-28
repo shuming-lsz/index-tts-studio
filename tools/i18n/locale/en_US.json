@@ -108,5 +108,7 @@
   "关闭": "Close",
   "删除": "Delete",
   "情感向量": "Emotion Vector",
-  "语言": "Language"
+  "语言": "Language",
+  "音色提示：建议情感权重从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。": "Timbre tip: start with an emotion weight of 0.65 or below. Values above 0.7 may shift pitch or timbre, especially when the emotion reference is in a very different vocal range.",
+  "音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；建议先从中等强度试听。": "Timbre tip: high-weight emotion vectors can raise or lower the pitch and reduce timbre similarity. Start with moderate strengths and listen first."
 }

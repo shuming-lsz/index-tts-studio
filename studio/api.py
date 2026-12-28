@@ -555,10 +555,12 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 <tr><td>emotion_mode</td><td>same / reference / vector，默认自动</td><td>same：沿用参考音色音频的语气；reference：用 emo_audio 控制情绪；vector：用 8 维向量控制情绪。</td></tr>
 <tr><td>emo_audio</td><td>file</td><td>reference 模式下的情感参考音频；也可用 emo_audio_path。</td></tr>
 <tr><td>emo_vector</td><td>string：JSON 数组或 JSON 对象</td><td>顺序：happy, angry, sad, afraid, disgusted, melancholic, surprised, calm（喜 怒 哀 惧 厌恶 低落 惊喜 平静）。数值 0–1；也可传 {"happy":0.8}。</td></tr>
-<tr><td>emo_alpha</td><td>0–1，默认 0.65</td><td>情感参考音频的强度。</td></tr>
+<tr><td>emo_alpha</td><td>0–1，默认 0.65</td><td>情感强度，向量模式下也缩放向量强度。建议从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。</td></tr>
 <tr><td>duration_factor</td><td>0.5–2.0，默认 1.0</td><td>时长系数，越大语速越慢。</td></tr>
 <tr><td>可选生成参数</td><td>top_p=0.8, top_k=30, temperature=0.8, num_beams=3, repetition_penalty=10.0, max_mel_tokens=1500, max_text_tokens_per_segment=120, do_sample=true, length_penalty=0</td><td>一般用默认值即可。</td></tr>
 </table>
+
+<p class="note">音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；强情感参考或高 emo_alpha 也可能让音色偏离。建议先从 0.65 或中等强度开始试听，跨音域参考音色尤其谨慎提高权重。</p>
 
 <h3>curl 示例（PowerShell，一行执行）</h3>
 <pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=你好，这是一段通过 API 生成的语音。" -F "prompt_audio=@D:\AI工具\index-tts\examples\voice_03.wav" -F "lang=ZH" -F "emotion_mode=same" -o output.wav</pre>

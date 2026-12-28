@@ -1156,6 +1156,7 @@ with gr.Blocks(
                         with gr.Group(visible=False) as emotion_reference_group:
                             with gr.Row():
                                 emo_upload = gr.Audio(label=i18n("上传情感参考音频"), type="filepath")
+                            gr.Markdown(i18n("音色提示：建议情感权重从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。"))
 
                         # 情感随机采样
                         with gr.Row(visible=False) as emotion_randomize_group:
@@ -1174,6 +1175,7 @@ with gr.Blocks(
                                     vec6 = gr.Slider(label=i18n("低落"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
                                     vec7 = gr.Slider(label=i18n("惊喜"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
                                     vec8 = gr.Slider(label=i18n("平静"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                            gr.Markdown(i18n("音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；建议先从中等强度试听。"))
 
                         with gr.Group(visible=False) as emo_text_group:
                             create_experimental_warning_message()

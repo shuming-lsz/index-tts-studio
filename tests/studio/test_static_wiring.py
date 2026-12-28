@@ -84,3 +84,14 @@ def test_real_model_acceptance_entry_is_opt_in():
     assert "pytest.mark.gpu" in test_file and "/api/v1/tts" in test_file and "/api/v1/jobs" in test_file
     assert "set INDEXTTS_RUN_REAL_MODEL=1" in cmd
     assert "test_real_model_e2e.py" in cmd
+
+
+def test_emotion_timbre_hint_is_wired_in_ui_localised_and_documented():
+    source = (ROOT / 'webui.py').read_text(encoding='utf-8')
+    assert '音色提示：建议情感权重从 0.65 以内开始' in source
+    assert '音色提示：高权重情感向量可能推高或压低音高' in source
+    for locale in (ROOT / 'tools' / 'i18n' / 'locale').glob('*.json'):
+        assert '0.65' in locale.read_text(encoding='utf-8'), locale.name
+    api_docs = (ROOT / 'studio' / 'api.py').read_text(encoding='utf-8')
+    assert 'emo_alpha' in api_docs and '0.7 以上可能改变音高或音色' in api_docs
+    assert '0.7 以上可能改变音高' in (ROOT / 'docs' / 'studio' / '接口文档.md').read_text(encoding='utf-8')
