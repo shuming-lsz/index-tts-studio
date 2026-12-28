@@ -275,6 +275,8 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 ## 2026-12-28 固定音质评测（0.1.2 之后）
 
 - 新增 `evals/quality/cases.jsonl`（24 条，ZH 11 / EN 6 / JA 3 / ES 2 / AR 2；official、数字、多音字、情绪向量、情感参考、语速、跨语言等）与 `scripts/eval_quality.py`（generate: 调本地 `/api/v1/tts` 并保存音频/耗时；score: Whisper small 的 CER/WER、WavLM 说话人相似度、音频健康指标、盲听随机编号与 `ratings.csv`）。评测产物目录 `evals/quality/runs/` 不提交。
-- 0.1.2 自动基线已归档：`evals/quality/baselines/0.1.2/`（README + summary/report/scores/manifest）。24/24 生成成功；自动指标平均文本错误率 8.06%（zhconv 繁转简后）、平均 WavLM 说话人相似度 0.8908；无音频健康告警；6 条 ASR >10% 告警中 en_numbers/en_names 主要是数字格式被 WER 误计，其余需回听。
+- 0.1.2 自动基线已归档：`evals/quality/baselines/0.1.2/`（README + summary/report/scores/manifest）。24/24 生成成功；自动指标平均文本错误率 8.06%（zhconv 繁转简后）、平均 WavLM 说话人相似度 0.8908；无音频健康告警；6 条 ASR >10% 告警中 en_numbers/en_names 主要是数字格式被 WER 误计，人工复核见下。
 - 新增 `tests/studio/test_quality_eval.py` 4 条快速单测；评测后 CPU 套件 = **69 passed, 2 skipped**。中文繁简归一额外依赖 `zhconv==1.4.3`（见 `evals/quality/requirements.txt`，只在评分时需要）。
-- 还没有人工盲听评分与重复采样（API 暂无 seed 参数）；`ratings.csv` 为空，需要听 `runs/baseline-0.1.2/blind/*.wav` 后填。
+- 人工盲听已完成（24/24，1–5 分）：清晰度 4.58、自然度 4.17、音色相似度 4.00、情绪贴合 4.12、稳定性 4.50，五维总平均 **4.27/5**（逐条均分 3.6–5.0）。原件/结论见 `baselines/0.1.2/human_ratings.csv`、`human_blind_report.md`、`human_summary.json`。
+- 人工复核：自动告警中 en_numbers/en_names/zh_official_04 为纯格式/同音误报；真实问题集中在高权重情感向量或情感参考导致的音高漂移（007/020/024 等，音色相似度下降）、句尾留白不足（003/016/020/023）、跨语种 happy 起伏偏弱（002/013）、004 的“手”和 015 的“气”声调偏移。
+- 仍待做：每条多采样（≥3）与 API seed 参数；把人工发现转为可复现硬门槛，再做下一轮修复。
