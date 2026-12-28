@@ -59,3 +59,6 @@ desktop.ini
 # Local scratch archive (screenshots, old backups, one-off scripts)
 /dev-artifacts/
 .pytest_cache/
+
+# Quality evaluation outputs (audio, downloaded model run outputs)
+/evals/quality/runs/

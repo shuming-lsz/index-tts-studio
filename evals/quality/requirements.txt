@@ -1,0 +1,2 @@
+# Extra package for quality scoring (Whisper/transformers come from the main environment).
+zhconv==1.4.3

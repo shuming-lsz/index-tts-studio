@@ -271,3 +271,10 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 暂存目录验证：`env_check.py` 通过；20 个模型文件 SHA-256 通过；`pytest tests\studio -q` = 65 passed, 2 skipped（24.13s）；`start-portable.cmd` 从暂存目录启动后 health ok（cuda:0、low_vram=true），同步 TTS HTTP 200，5.216 秒 WAV，约 6.3 秒；`scripts\test_real_model.cmd` = 2 passed in 42.54s（同步 3.506s 音频、异步 1.556s 音频）。
 - 交付：`dist\IndexTTS-Studio-0.1.2-Portable-Windows-x64.zip`；ZIP 大小与 SHA-256 见 `dist\SHA256SUMS.txt`。旧的 0.1.1 ZIP 已作废并删除，其记录保留在上面历史节。
 - 最终 ZIP 实测：10,279,642,774 字节（9.574 GiB）；SHA-256 `afb2f5fd5744e4aa13579f7f8b217aafd405e10d92ccd37d0f891c18663abe7a`；`7z t` = Everything is Ok（34,644 文件 / 4,410 目录）；全量解压到带空格新路径 `D:\IndexTTS Portable Test 0.1.2` 后，包内 SHA256SUMS 34642 条 checked，0 missing，0 mismatch；`env_check.py` 通过；`pytest tests\studio -q` = 65 passed, 2 skipped（16.32s）；`start-portable.cmd` 把 `.venv/pyvenv.cfg` 的 home 改到解压路径且 health ok；同步 TTS HTTP 200、4.423 秒 WAV（6.52s）；`scripts\test_real_model.cmd` = 2 passed in 43.00s（同步 3.425s、异步 1.509s）。验证后已删除 staging 与测试解压目录。
+
+## 2026-12-28 固定音质评测（0.1.2 之后）
+
+- 新增 `evals/quality/cases.jsonl`（24 条，ZH 11 / EN 6 / JA 3 / ES 2 / AR 2；official、数字、多音字、情绪向量、情感参考、语速、跨语言等）与 `scripts/eval_quality.py`（generate: 调本地 `/api/v1/tts` 并保存音频/耗时；score: Whisper small 的 CER/WER、WavLM 说话人相似度、音频健康指标、盲听随机编号与 `ratings.csv`）。评测产物目录 `evals/quality/runs/` 不提交。
+- 0.1.2 自动基线已归档：`evals/quality/baselines/0.1.2/`（README + summary/report/scores/manifest）。24/24 生成成功；自动指标平均文本错误率 8.06%（zhconv 繁转简后）、平均 WavLM 说话人相似度 0.8908；无音频健康告警；6 条 ASR >10% 告警中 en_numbers/en_names 主要是数字格式被 WER 误计，其余需回听。
+- 新增 `tests/studio/test_quality_eval.py` 4 条快速单测；评测后 CPU 套件 = **69 passed, 2 skipped**。中文繁简归一额外依赖 `zhconv==1.4.3`（见 `evals/quality/requirements.txt`，只在评分时需要）。
+- 还没有人工盲听评分与重复采样（API 暂无 seed 参数）；`ratings.csv` 为空，需要听 `runs/baseline-0.1.2/blind/*.wav` 后填。

@@ -1,0 +1,92 @@
+{
+  "n_cases": 24,
+  "n_ok": 24,
+  "n_flagged_asr_gt_10pct": 6,
+  "mean_error_rate": 0.0806,
+  "mean_speaker_similarity": 0.8908,
+  "by_lang": {
+    "ZH": {
+      "n": 11,
+      "mean_error_rate": 0.0405,
+      "mean_speaker_similarity": 0.8997
+    },
+    "EN": {
+      "n": 6,
+      "mean_error_rate": 0.1278,
+      "mean_speaker_similarity": 0.8667
+    },
+    "JA": {
+      "n": 3,
+      "mean_error_rate": 0.0,
+      "mean_speaker_similarity": 0.9226
+    },
+    "ES": {
+      "n": 2,
+      "mean_error_rate": 0.0833,
+      "mean_speaker_similarity": 0.8805
+    },
+    "AR": {
+      "n": 2,
+      "mean_error_rate": 0.2777,
+      "mean_speaker_similarity": 0.8764
+    }
+  },
+  "audio_mean": {
+    "duration_s": 5.3756,
+    "rms_dbfs": -19.5433,
+    "peak_dbfs": -3.1067,
+    "active_fraction": 0.9444,
+    "clipping_fraction": 0.0002,
+    "dc_offset": 0.0
+  },
+  "worst_asr": [
+    {
+      "id": "en_numbers",
+      "lang": "EN",
+      "error_rate": 0.6,
+      "hypothesis": "On the 28th of December, 2026, Dr. Morgan paid $15.80 for two apples."
+    },
+    {
+      "id": "ar_weather",
+      "lang": "AR",
+      "error_rate": 0.3333,
+      "hypothesis": "أتقص اليوم جميل وسوف نذهب إلى المكتبة بعض الضهر"
+    },
+    {
+      "id": "ar_official_01",
+      "lang": "AR",
+      "error_rate": 0.2222,
+      "hypothesis": "فكلها خيارات ان اتختها بنفسك كشخص بالغ يتحمل مسؤوليته كاملة"
+    },
+    {
+      "id": "es_official_01",
+      "lang": "ES",
+      "error_rate": 0.1667,
+      "hypothesis": "La actualidad se continuó utilizando con mucha frecuencia una corona abierta."
+    },
+    {
+      "id": "en_names",
+      "lang": "EN",
+      "error_rate": 0.1667,
+      "hypothesis": "Emily and Michael are meeting Professor Johnson at 7.30 on Tuesday."
+    },
+    {
+      "id": "zh_official_03_long",
+      "lang": "ZH",
+      "error_rate": 0.1458,
+      "hypothesis": "在真正的日本艦道中格鬥过程极其短暂长长短之半秒最长也不超过两秒一键相机的转瞬间已有一方倒在雪坡中但在这电光使火的对决之前双方都要以一个石雕板凝固的姿势占顶长时间的逼势对方这一过程可能长达十分钟"
+    },
+    {
+      "id": "zh_official_04",
+      "lang": "ZH",
+      "error_rate": 0.1,
+      "hypothesis": "床前明月光,一世地上霜舉頭望明月,我叫郭德綱"
+    },
+    {
+      "id": "zh_official_02",
+      "lang": "ZH",
+      "error_rate": 0.0952,
+      "hypothesis": "你就需要我这种专业人士的帮助就像少无负极之力的人进入雪山狩猎一定需要最老链的猎人指导"
+    }
+  ]
+}

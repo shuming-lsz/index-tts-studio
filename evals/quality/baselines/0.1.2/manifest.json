@@ -1,0 +1,564 @@
+{
+  "schema": 1,
+  "run": "baseline-0.1.2",
+  "created_at": "2026-12-28 15:00:31",
+  "base_url": "http://127.0.0.1:7860",
+  "code_commit": "bcc74bfc0d732b8ba3042108d1932820ec3a994c",
+  "studio_version": null,
+  "cases": [
+    {
+      "id": "zh_official_01",
+      "lang": "ZH",
+      "text": "这个呀，就是我们精心制作准备的纪念品，大家可以看到这个色泽和这个材质啊，哎呀多么的光彩照人。",
+      "prompt": "examples/voice_03.wav",
+      "emotion_mode": "same",
+      "source": "upstream-example",
+      "tags": [
+        "official"
+      ]
+    },
+    {
+      "id": "zh_official_02",
+      "lang": "ZH",
+      "text": "你就需要我这种专业人士的帮助，就像手无缚鸡之力的人进入雪山狩猎，一定需要最老练的猎人指导。",
+      "prompt": "examples/voice_04.wav",
+      "emotion_mode": "same",
+      "source": "upstream-example",
+      "tags": [
+        "official"
+      ]
+    },
+    {
+      "id": "en_official_01",
+      "lang": "EN",
+      "text": "Translate for me, what is a surprise!",
+      "prompt": "examples/voice_01.wav",
+      "emotion_mode": "same",
+      "source": "upstream-example",
+      "tags": [
+        "official"
+      ]
+    },
+    {
+      "id": "en_official_02",
+      "lang": "EN",
+      "text": "If you’d ever treated me like a human being, would they have dared to do this?",
+      "prompt": "examples/voice_02.wav",
+      "emotion_mode": "same",
+      "source": "upstream-example",
+      "tags": [
+        "official"
+      ]
+    },
+    {
+      "id": "es_official_01",
+      "lang": "ES",
+      "text": "En la actualidad se continúa utilizando con mucha frecuencia una corona abierta.",
+      "prompt": "examples/voice_08.wav",
+      "emotion_mode": "vector",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "emotion"
+      ],
+      "emo_vector": {
+        "melancholic": 0.8
+      }
+    },
+    {
+      "id": "ar_official_01",
+      "lang": "AR",
+      "text": "فكلُّها خياراتٌ اتَّخذتَها بنفسِك، كشخصٍ بالغٍ يتحمّلُ مسؤوليّتَه كاملةً",
+      "prompt": "examples/voice_07.wav",
+      "emotion_mode": "vector",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "emotion"
+      ],
+      "emo_vector": {
+        "happy": 0.8
+      }
+    },
+    {
+      "id": "ja_official_01",
+      "lang": "JA",
+      "text": "翻訳ツールのおかげで外国のサイトもよく見るようになった。",
+      "prompt": "examples/voice_12.wav",
+      "emotion_mode": "vector",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "emotion"
+      ],
+      "emo_vector": {
+        "happy": 0.8
+      }
+    },
+    {
+      "id": "zh_official_03_long",
+      "lang": "ZH",
+      "text": "在真正的日本剑道中，格斗过程极其短暂，常常短至半秒，最长也不超过两秒，利剑相击的转瞬间，已有一方倒在血泊中。但在这电光石火的对决之前，双方都要以一个石雕般凝固的姿势站定，长时间的逼视对方，这一过程可能长达十分钟！",
+      "prompt": "examples/voice_05.wav",
+      "emotion_mode": "same",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "long"
+      ]
+    },
+    {
+      "id": "zh_official_04",
+      "lang": "ZH",
+      "text": "床前明月光，疑是地上霜，举头望明月，我叫郭德纲。",
+      "prompt": "examples/voice_06.wav",
+      "emotion_mode": "same",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "poem"
+      ]
+    },
+    {
+      "id": "zh_official_05_ref",
+      "lang": "ZH",
+      "text": "你看看你，对我还有没有一点父子之间的信任了。",
+      "prompt": "examples/voice_07.wav",
+      "emotion_mode": "reference",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "emotion",
+        "cross-lingual"
+      ],
+      "emo_audio": "examples/emo_hate.wav",
+      "emo_alpha": 0.65
+    },
+    {
+      "id": "zh_official_06_ref",
+      "lang": "ZH",
+      "text": "我站在人海中，却感觉比任何时候都要孤独。",
+      "prompt": "examples/voice_08.wav",
+      "emotion_mode": "reference",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "emotion",
+        "cross-lingual"
+      ],
+      "emo_audio": "examples/emo_sad.wav",
+      "emo_alpha": 0.8
+    },
+    {
+      "id": "zh_official_07_vec",
+      "lang": "ZH",
+      "text": "对不起嘛！我的记性真的不太好，但是和你在一起的事情，我都会努力记住的~",
+      "prompt": "examples/voice_09.wav",
+      "emotion_mode": "vector",
+      "source": "upstream-example",
+      "tags": [
+        "official",
+        "emotion"
+      ],
+      "emo_vector": {
+        "sad": 0.8
+      }
+    },
+    {
+      "id": "zh_numbers",
+      "lang": "ZH",
+      "text": "今天气温是零下三度，我买了二斤苹果，一共花了十五块八毛。",
+      "prompt": "examples/voice_03.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "numbers"
+      ]
+    },
+    {
+      "id": "zh_polyphone",
+      "lang": "ZH",
+      "text": "银行行长说，音乐能让人快乐，我们明天一起去银行办理业务。",
+      "prompt": "examples/voice_04.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "polyphone"
+      ]
+    },
+    {
+      "id": "zh_happy_vec",
+      "lang": "ZH",
+      "text": "太棒了！我们终于做到了，今晚一起去庆祝吧！",
+      "prompt": "examples/voice_09.wav",
+      "emotion_mode": "vector",
+      "source": "authored",
+      "tags": [
+        "emotion"
+      ],
+      "emo_vector": {
+        "happy": 0.9,
+        "surprised": 0.3
+      }
+    },
+    {
+      "id": "zh_short_slow",
+      "lang": "ZH",
+      "text": "请稍等，我马上回来。",
+      "prompt": "examples/voice_05.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "speed"
+      ],
+      "duration_factor": 1.4
+    },
+    {
+      "id": "en_numbers",
+      "lang": "EN",
+      "text": "On December 28, 2026, Dr. Morgan paid fifteen dollars and eighty cents for two apples.",
+      "prompt": "examples/voice_01.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "numbers",
+        "names"
+      ]
+    },
+    {
+      "id": "en_names",
+      "lang": "EN",
+      "text": "Emily and Michael are meeting Professor Johnson at seven thirty on Tuesday.",
+      "prompt": "examples/voice_02.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "names"
+      ]
+    },
+    {
+      "id": "en_happy_vec",
+      "lang": "EN",
+      "text": "I can't believe we actually made it — this is amazing!",
+      "prompt": "examples/voice_01.wav",
+      "emotion_mode": "vector",
+      "source": "authored",
+      "tags": [
+        "emotion"
+      ],
+      "emo_vector": {
+        "happy": 0.85,
+        "surprised": 0.3
+      }
+    },
+    {
+      "id": "en_short_slow",
+      "lang": "EN",
+      "text": "Take a deep breath, and tell me exactly what happened.",
+      "prompt": "examples/voice_02.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "speed"
+      ],
+      "duration_factor": 1.35
+    },
+    {
+      "id": "ja_extra_01",
+      "lang": "JA",
+      "text": "来週の月曜日に、東京駅で友達に会う予定です。",
+      "prompt": "examples/voice_12.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "sentence"
+      ]
+    },
+    {
+      "id": "ja_short_slow",
+      "lang": "JA",
+      "text": "ゆっくり、はっきり、話してください。",
+      "prompt": "examples/voice_12.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "speed"
+      ],
+      "duration_factor": 1.3
+    },
+    {
+      "id": "es_question",
+      "lang": "ES",
+      "text": "¿Dónde está la biblioteca más cercana?",
+      "prompt": "examples/voice_08.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "question"
+      ]
+    },
+    {
+      "id": "ar_weather",
+      "lang": "AR",
+      "text": "الطقس اليوم جميل، وسوف نذهب إلى المكتبة بعد الظهر.",
+      "prompt": "examples/voice_07.wav",
+      "emotion_mode": "same",
+      "source": "authored",
+      "tags": [
+        "sentence"
+      ]
+    }
+  ],
+  "results": [
+    {
+      "id": "zh_official_01",
+      "status": "ok",
+      "audio": "audio/zh_official_01.wav",
+      "http_seconds": 5.92,
+      "wall_seconds": 5.926,
+      "bytes": 309408,
+      "audio_seconds": 7.02
+    },
+    {
+      "id": "zh_official_02",
+      "status": "ok",
+      "audio": "audio/zh_official_02.wav",
+      "http_seconds": 5.87,
+      "wall_seconds": 5.877,
+      "bytes": 304288,
+      "audio_seconds": 6.9
+    },
+    {
+      "id": "en_official_01",
+      "status": "ok",
+      "audio": "audio/en_official_01.wav",
+      "http_seconds": 2.72,
+      "wall_seconds": 2.726,
+      "bytes": 132140,
+      "audio_seconds": 3.0
+    },
+    {
+      "id": "en_official_02",
+      "status": "ok",
+      "audio": "audio/en_official_02.wav",
+      "http_seconds": 4.42,
+      "wall_seconds": 4.427,
+      "bytes": 205472,
+      "audio_seconds": 4.66
+    },
+    {
+      "id": "es_official_01",
+      "status": "ok",
+      "audio": "audio/es_official_01.wav",
+      "http_seconds": 2.87,
+      "wall_seconds": 2.902,
+      "bytes": 154668,
+      "audio_seconds": 3.51
+    },
+    {
+      "id": "ar_official_01",
+      "status": "ok",
+      "audio": "audio/ar_official_01.wav",
+      "http_seconds": 6.09,
+      "wall_seconds": 6.112,
+      "bytes": 260652,
+      "audio_seconds": 5.91
+    },
+    {
+      "id": "ja_official_01",
+      "status": "ok",
+      "audio": "audio/ja_official_01.wav",
+      "http_seconds": 3.94,
+      "wall_seconds": 3.95,
+      "bytes": 204332,
+      "audio_seconds": 4.63
+    },
+    {
+      "id": "zh_official_03_long",
+      "status": "ok",
+      "audio": "audio/zh_official_03_long.wav",
+      "http_seconds": 21.08,
+      "wall_seconds": 21.115,
+      "bytes": 991508,
+      "audio_seconds": 22.48
+    },
+    {
+      "id": "zh_official_04",
+      "status": "ok",
+      "audio": "audio/zh_official_04.wav",
+      "http_seconds": 5.7,
+      "wall_seconds": 5.717,
+      "bytes": 267308,
+      "audio_seconds": 6.06
+    },
+    {
+      "id": "zh_official_05_ref",
+      "status": "ok",
+      "audio": "audio/zh_official_05_ref.wav",
+      "http_seconds": 2.64,
+      "wall_seconds": 2.646,
+      "bytes": 132140,
+      "audio_seconds": 3.0
+    },
+    {
+      "id": "zh_official_06_ref",
+      "status": "ok",
+      "audio": "audio/zh_official_06_ref.wav",
+      "http_seconds": 2.96,
+      "wall_seconds": 2.975,
+      "bytes": 161836,
+      "audio_seconds": 3.67
+    },
+    {
+      "id": "zh_official_07_vec",
+      "status": "ok",
+      "audio": "audio/zh_official_07_vec.wav",
+      "http_seconds": 7.93,
+      "wall_seconds": 7.961,
+      "bytes": 334380,
+      "audio_seconds": 7.58
+    },
+    {
+      "id": "zh_numbers",
+      "status": "ok",
+      "audio": "audio/zh_numbers.wav",
+      "http_seconds": 3.57,
+      "wall_seconds": 3.589,
+      "bytes": 198700,
+      "audio_seconds": 4.5
+    },
+    {
+      "id": "zh_polyphone",
+      "status": "ok",
+      "audio": "audio/zh_polyphone.wav",
+      "http_seconds": 3.71,
+      "wall_seconds": 3.731,
+      "bytes": 191532,
+      "audio_seconds": 4.34
+    },
+    {
+      "id": "zh_happy_vec",
+      "status": "ok",
+      "audio": "audio/zh_happy_vec.wav",
+      "http_seconds": 5.08,
+      "wall_seconds": 5.083,
+      "bytes": 177708,
+      "audio_seconds": 4.03
+    },
+    {
+      "id": "zh_short_slow",
+      "status": "ok",
+      "audio": "audio/zh_short_slow.wav",
+      "http_seconds": 4.18,
+      "wall_seconds": 4.198,
+      "bytes": 164908,
+      "audio_seconds": 3.74
+    },
+    {
+      "id": "en_numbers",
+      "status": "ok",
+      "audio": "audio/en_numbers.wav",
+      "http_seconds": 6.6,
+      "wall_seconds": 6.611,
+      "bytes": 329376,
+      "audio_seconds": 7.47
+    },
+    {
+      "id": "en_names",
+      "status": "ok",
+      "audio": "audio/en_names.wav",
+      "http_seconds": 3.6,
+      "wall_seconds": 3.633,
+      "bytes": 182828,
+      "audio_seconds": 4.14
+    },
+    {
+      "id": "en_happy_vec",
+      "status": "ok",
+      "audio": "audio/en_happy_vec.wav",
+      "http_seconds": 3.12,
+      "wall_seconds": 3.145,
+      "bytes": 151084,
+      "audio_seconds": 3.42
+    },
+    {
+      "id": "en_short_slow",
+      "status": "ok",
+      "audio": "audio/en_short_slow.wav",
+      "http_seconds": 4.13,
+      "wall_seconds": 4.148,
+      "bytes": 222368,
+      "audio_seconds": 5.04
+    },
+    {
+      "id": "ja_extra_01",
+      "status": "ok",
+      "audio": "audio/ja_extra_01.wav",
+      "http_seconds": 3.89,
+      "wall_seconds": 3.911,
+      "bytes": 204332,
+      "audio_seconds": 4.63
+    },
+    {
+      "id": "ja_short_slow",
+      "status": "ok",
+      "audio": "audio/ja_short_slow.wav",
+      "http_seconds": 2.54,
+      "wall_seconds": 2.557,
+      "bytes": 151084,
+      "audio_seconds": 3.42
+    },
+    {
+      "id": "es_question",
+      "status": "ok",
+      "audio": "audio/es_question.wav",
+      "http_seconds": 1.68,
+      "wall_seconds": 1.698,
+      "bytes": 68652,
+      "audio_seconds": 1.56
+    },
+    {
+      "id": "ar_weather",
+      "status": "ok",
+      "audio": "audio/ar_weather.wav",
+      "http_seconds": 3.63,
+      "wall_seconds": 3.633,
+      "bytes": 189996,
+      "audio_seconds": 4.31
+    }
+  ],
+  "health": {
+    "status": "ok",
+    "service": "IndexTTS 2.5",
+    "model_version": 2.5,
+    "device": "cuda:0",
+    "low_vram": true,
+    "sample_rate": 22050,
+    "languages": [
+      "ZH",
+      "EN",
+      "JA",
+      "AR",
+      "ES"
+    ],
+    "emotion_dimensions": [
+      "happy",
+      "angry",
+      "sad",
+      "afraid",
+      "disgusted",
+      "melancholic",
+      "surprised",
+      "calm"
+    ],
+    "api_key_required": false,
+    "env_key_active": false,
+    "managed_keys_enabled": 0,
+    "admin_local": true,
+    "local_paths_allowed": true,
+    "endpoint": "/api/v1/tts",
+    "docs": "/api/v1/docs",
+    "admin": "/api/v1/admin"
+  },
+  "updated_at": "2026-12-28 15:03:17"
+}
