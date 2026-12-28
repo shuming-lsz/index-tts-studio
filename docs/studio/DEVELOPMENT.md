@@ -106,7 +106,7 @@ scripts\env_check.cmd
 
 测试依赖 pytest 9（已装在 `.venv`；`requirements-dev.txt` 有记录）：`uv pip install --python .venv\Scripts\python.exe pytest`。
 
-## 测试范围（tests/studio，62 项 CPU 测试 + 2 项显式开启的真实模型验收）
+## 测试范围（tests/studio，65 项 CPU 测试 + 2 项显式开启的真实模型验收）
 
 - `test_paths.py`：数据目录默认值、环境变量覆盖、目录创建。
 - `test_output.py`：设置读写、相对目录解析、唯一文件名、WAV 导出、ffmpeg 查找顺序。
@@ -253,3 +253,12 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 产出 `dist\IndexTTS-Studio-0.1.1-Portable-Windows-x64.zip`：10,279,579,128 字节，SHA-256 `1bc40e7dd5cb67b4480fcf625e7b9cf14bde0bf00c21def6874104a573b0726a`，ZIP64，34,629 文件/4,406 目录。
 - 验证：7za t 全过；解压到带空格的新路径后 `start-portable.cmd` 成功把 venv home 改到新路径，health OK，真实 TTS 返回 3.78s WAV；解压态 CPU 62 passed /2 skipped，env_check 通过，真实模型 e2e 2 passed in 48.30s；SHA256SUMS 逐文件校验 34627 entries, 0 missing, 0 mismatch。
 - 旧的 0.1.0/0.1.1 安装器 exe+bin、旧安装器 ZIP、D:\IndexTTS-Studio-0.1.1-Portable staging 与 D:\IndexTTS Portable Test 均已删除；当前 dist 只保留便携 ZIP 与 SHA256SUMS.txt。
+
+## 2026-12-28 后续：限流边界修复与 Studio CI（源码态，尚未重打包）
+
+- `studio/api.py`：只有 `_check_key` 验证通过的 Key 才会写入本次请求的限流身份（`request.state.studio_rate_actor`）。默认未开启鉴权时，限流只按来源 IP；不能再靠每次换一个伪造的 `X-API-Key` 获得新桶。每次限流检查还会清理过期的 deque，避免长期运行时 `_RATE_HITS` 不断增长。
+- `tests/studio/test_api_step4.py`：新增 3 条回归测试（未鉴权时伪造 Key 头仍按 IP 共桶、不同已验证 Key 分桶、过期限流桶被清理），CPU 套件从 62 项增至 65 项。
+- 新增 `.github/workflows/studio-ci.yml`：Windows 上的 Studio CPU 测试，触发 `push` 的 `main` / `studio` 分支、`pull_request` 与手动运行；使用 Python 3.11.13、`uv run --extra test --extra webui pytest tests/studio -q`。真实模型 E2E 仍保持默认 skip，不进入普通 CI。
+- `tests/studio/test_launcher.py`：`find_root` 测试不再依赖本机未入库的 `.venv`，改为在临时目录构造迷你 checkout，使干净 CI 检出也能通过。
+- 源码态结果：**65 passed, 2 skipped**；干净 git worktree（不含 `.venv`、`runtime/`、`checkpoints/`）同样 **65 passed, 2 skipped**。GitHub 上尚未实际运行；需推送/开 PR 后确认 runner 日志。
+- **`dist\IndexTTS-Studio-0.1.1-Portable-Windows-x64.zip` 还没有重打，仍不包含这次限流修复与 CI 文件。**

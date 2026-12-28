@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from collections import deque
 import hashlib
 import json
 import threading
@@ -102,6 +103,48 @@ def test_rate_limit_returns_429(studio, wav_factory, monkeypatch):
     assert limited.status_code == 429
     assert "Retry-After" in limited.headers
     assert "请求过于频繁" in limited.json()["detail"]
+
+
+def test_rate_limit_ignores_unverified_key_headers_when_auth_is_off(studio, wav_factory, monkeypatch):
+    monkeypatch.setattr(studio.api, "RATE_LIMIT_PER_MINUTE", 2)
+    ref = wav_factory(studio.root / "ref.wav", seconds=0.3)
+    for fake_key in ("fake-key-one", "fake-key-two"):
+        response = studio.local.post(
+            "/api/v1/tts", data=tts_form(ref), headers={"X-API-Key": fake_key},
+        )
+        assert response.status_code == 200, response.text
+    limited = studio.local.post(
+        "/api/v1/tts", data=tts_form(ref), headers={"X-API-Key": "fake-key-three"},
+    )
+    assert limited.status_code == 429
+    assert "Retry-After" in limited.headers
+
+
+def test_rate_limit_has_a_separate_bucket_for_each_verified_key(studio, wav_factory, monkeypatch):
+    monkeypatch.setattr(studio.api, "RATE_LIMIT_PER_MINUTE", 2)
+    key_a = "sk-step4-rate-limit-key-a-123456"
+    key_b = "sk-step4-rate-limit-key-b-654321"
+    for name, key in (("rate-a", key_a), ("rate-b", key_b)):
+        created = studio.local.post("/api/v1/admin/keys", data={"name": name, "key": key})
+        assert created.status_code == 200, created.text
+    ref = wav_factory(studio.root / "ref.wav", seconds=0.3)
+    for _ in range(2):
+        response = studio.local.post("/api/v1/tts", data=tts_form(ref), headers={"X-API-Key": key_a})
+        assert response.status_code == 200, response.text
+    assert studio.local.post("/api/v1/tts", data=tts_form(ref), headers={"X-API-Key": key_a}).status_code == 429
+
+    # A different verified key has its own bucket instead of sharing A's.
+    assert studio.local.post("/api/v1/tts", data=tts_form(ref), headers={"X-API-Key": key_b}).status_code == 200
+
+
+def test_expired_rate_limit_buckets_are_removed(studio, wav_factory):
+    stale_at = time.time() - studio.api._RATE_WINDOW_SECONDS - 1.0
+    with studio.api._RATE_LOCK:
+        studio.api._RATE_HITS["ip:stale"] = deque([stale_at])
+    ref = wav_factory(studio.root / "ref.wav", seconds=0.3)
+    assert studio.local.post("/api/v1/tts", data=tts_form(ref)).status_code == 200
+    with studio.api._RATE_LOCK:
+        assert "ip:stale" not in studio.api._RATE_HITS
 
 
 def test_text_and_upload_size_limits(studio, wav_factory, monkeypatch):

@@ -34,9 +34,18 @@ def test_find_root_uses_indextts_home(tmp_path, monkeypatch, launcher):
     assert launcher.find_root() == install.resolve()
 
 
-def test_find_root_finds_checkout_from_source_location(monkeypatch, launcher):
+def test_find_root_finds_checkout_from_source_location(tmp_path, monkeypatch, launcher):
+    # A clean CI checkout has no local .venv, so build a miniature checkout
+    # next to the launcher's synthetic source path instead of depending on
+    # machine-local untracked files in the real workspace.
+    checkout = tmp_path / "source-checkout"
+    (checkout / ".venv" / "Scripts").mkdir(parents=True)
+    (checkout / "webui.py").write_text("# fake", encoding="utf-8")
+    (checkout / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
     monkeypatch.delenv("INDEXTTS_HOME", raising=False)
-    assert launcher.find_root() == ROOT.resolve()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(launcher, "__file__", str(checkout / "packaging" / "tts_window.py"))
+    assert launcher.find_root() == checkout.resolve()
 
 
 def test_data_dir_helpers_match_studio_paths(tmp_path, monkeypatch, launcher):

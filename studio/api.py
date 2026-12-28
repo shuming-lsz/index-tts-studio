@@ -230,9 +230,12 @@ def _key_masked(key: str) -> str:
 
 
 def _rate_actor(request: Request) -> str:
-    supplied = _extract_api_key(request)
-    if supplied:
-        return "key:" + _hash_api_key(supplied)[:16]
+    # _check_key sets this only after a key has been verified.  Falling back
+    # to the raw header here would let anyone restart the limit with a fresh
+    # fake X-API-Key on every request when authentication is disabled.
+    verified_actor = getattr(request.state, "studio_rate_actor", None)
+    if verified_actor:
+        return str(verified_actor)
     client = request.client.host if request.client else ""
     return "ip:" + (client or "unknown")
 
@@ -241,9 +244,17 @@ def _enforce_rate_limit(request: Request) -> None:
     """Simple per-actor sliding-window limit for generation endpoints."""
     now = time.time()
     actor = _rate_actor(request)
+    cutoff = now - _RATE_WINDOW_SECONDS
     with _RATE_LOCK:
+        # Drop idle actors so a long-running process does not keep every old
+        # bucket forever.  The map is tiny on a local single-user server, so a
+        # sweep on each call is cheaper than maintaining another timer.
+        for other, old_bucket in list(_RATE_HITS.items()):
+            while old_bucket and old_bucket[0] <= cutoff:
+                old_bucket.popleft()
+            if not old_bucket:
+                del _RATE_HITS[other]
         bucket = _RATE_HITS.setdefault(actor, deque())
-        cutoff = now - _RATE_WINDOW_SECONDS
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()
         if len(bucket) >= RATE_LIMIT_PER_MINUTE:
@@ -275,6 +286,10 @@ def _check_key(request: Request) -> None:
     supplied = _extract_api_key(request)
     env_key = _env_key()
     if supplied and env_key and _safe_equals(supplied, env_key):
+        # Remember only a key that actually passed authentication.  The rate
+        # limiter must never treat an arbitrary caller-supplied header as an
+        # identity while auth is disabled.
+        request.state.studio_rate_actor = "key:" + _hash_api_key(supplied)[:16]
         return
     supplied_hash = _hash_api_key(supplied) if supplied else ""
     store = _load_key_store()
@@ -283,6 +298,7 @@ def _check_key(request: Request) -> None:
         if not item.get("enabled", True) or not supplied_hash or not stored_hash:
             continue
         if _safe_equals(supplied_hash, stored_hash):
+            request.state.studio_rate_actor = "key:" + supplied_hash[:16]
             _mark_key_used(str(item.get("id", "")))
             return
     raise HTTPException(status_code=401,
