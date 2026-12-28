@@ -19,6 +19,7 @@ import time
 import uuid
 import wave
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -60,6 +61,34 @@ _API_STATS = {"requests_ok": 0, "requests_failed": 0, "audio_seconds_total": 0.0
 _API_RECENT: list[dict] = []
 _JOB_QUEUE: Any = None
 _STATS_PATH: Optional[Path] = None
+
+@contextmanager
+def _seeded_rng(seed: Optional[int]):
+    """Seed Python/NumPy/Torch for one request and restore the older RNG state afterwards."""
+    if seed is None:
+        yield
+        return
+    import random
+    import numpy as np
+    import torch
+
+    py_state = random.getstate()
+    np_state = np.random.get_state()
+    torch_state = torch.get_rng_state()
+    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    try:
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        yield
+    finally:
+        random.setstate(py_state)
+        np.random.set_state(np_state)
+        torch.set_rng_state(torch_state)
+        if cuda_states is not None:
+            torch.cuda.set_rng_state_all(cuda_states)
 
 
 def _record_call(chars: int, lang: str, mode: str, audio_seconds: float | None, elapsed: float) -> None:
@@ -558,6 +587,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 <tr><td>emo_alpha</td><td>0–1，默认 0.65</td><td>情感强度，向量模式下也缩放向量强度。建议从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。</td></tr>
 <tr><td>duration_factor</td><td>0.5–2.0，默认 1.0</td><td>时长系数，越大语速越慢。</td></tr>
 <tr><td>可选生成参数</td><td>top_p=0.8, top_k=30, temperature=0.8, num_beams=3, repetition_penalty=10.0, max_mel_tokens=1500, max_text_tokens_per_segment=120, do_sample=true, length_penalty=0</td><td>一般用默认值即可。</td></tr>
+<tr><td>seed</td><td>整数 0–2147483647，可选</td><td>不用时随机；传入时固定本次采样的随机种子，便于同环境同设置复现（不保证跨显卡/驱动/版本逐位一致）。只作用于本次生成，结束后恢复全局随机状态。</td></tr>
 </table>
 
 <p class="note">音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；强情感参考或高 emo_alpha 也可能让音色偏离。建议先从 0.65 或中等强度开始试听；跨性别/跨音域时尽量选用同性别或音域相近的情感参考音频，因为即使 0.65 也可能拉偏音高。</p>
@@ -1144,6 +1174,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         repetition_penalty: float = Form(10.0, ge=0.1, le=20.0),
         max_mel_tokens: int = Form(1500, ge=50, le=max_mel_tokens_limit),
         do_sample: bool = Form(True),
+        seed: Optional[int] = Form(None, ge=0, le=2147483647, description="可选随机种子（0–2147483647）；同环境同设置下用于复现随机采样。"),
     ) -> Response:
         _check_key(request)
         _enforce_rate_limit(request)
@@ -1245,7 +1276,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 started = time.time()
                 # inference_slot owns both the lock and the shared progress
                 # attribute; don't write tts.gr_progress outside this block.
-                with inference_slot(tts, None):
+                with inference_slot(tts, None), _seeded_rng(seed):
                     try:
                         tts.infer(
                             spk_audio_prompt=str(prompt_path),
@@ -1293,7 +1324,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 try:
                     studio_history.add_entry(studio_data, {
                         "source": "api", "text": text, "lang": lang, "mode": mode,
-                        "duration_factor": float(duration_factor), "output_format": fmt,
+                        "duration_factor": float(duration_factor), "output_format": fmt, "seed": seed,
                         "output": str(final_path), "audio_seconds": seconds, "elapsed_seconds": round(elapsed, 2),
                     })
                 except Exception as exc:
@@ -1307,6 +1338,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 }
                 if seconds is not None:
                     headers["X-Indextts-Seconds"] = str(round(seconds, 2))
+                if seed is not None:
+                    headers["X-Indextts-Seed"] = str(seed)
                 headers.update(prompt_headers)
                 media_type = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}.get(fmt, "application/octet-stream")
                 return Response(content=data, media_type=media_type, headers=headers)
@@ -1349,7 +1382,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         fmt = str(payload["output_format"])
         try:
             progress(0.01, "等待 GPU")
-            with inference_slot(tts, progress):
+            with inference_slot(tts, progress), _seeded_rng(payload.get("seed")):
                 tts.infer(
                     spk_audio_prompt=str(payload["prompt_path"]),
                     text=str(payload["text"]),
@@ -1389,7 +1422,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             try:
                 studio_history.add_entry(studio_data, {
                     "source": "job", "job_id": job_id, "text": str(payload["text"]), "lang": str(payload["lang"]),
-                    "mode": str(payload.get("mode", "")), "duration_factor": float(payload["duration_factor"]),
+                    "mode": str(payload.get("mode", "")), "duration_factor": float(payload["duration_factor"]), "seed": payload.get("seed"),
                     "output_format": fmt, "output": str(final_path), "audio_seconds": (None if seconds is None else round(seconds, 2)),
                     "elapsed_seconds": round(elapsed, 2),
                 })
@@ -1446,6 +1479,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         repetition_penalty: float = Form(10.0, ge=0.1, le=20.0),
         max_mel_tokens: int = Form(1500, ge=50, le=max_mel_tokens_limit),
         do_sample: bool = Form(True),
+        seed: Optional[int] = Form(None, ge=0, le=2147483647, description="可选随机种子（0–2147483647）；同环境同设置下用于复现随机采样。"),
     ) -> JSONResponse:
         _check_key(request)
         _enforce_rate_limit(request)
@@ -1528,7 +1562,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 "emo_vector": (list(vec) if mode == "vector" and vec is not None else None),
                 "emo_alpha": float(emo_alpha), "duration_factor": float(duration_factor),
                 "max_text_tokens_per_segment": int(max_text_tokens_per_segment),
-                "do_sample": bool(do_sample), "top_p": float(top_p), "top_k": int(top_k),
+                "do_sample": bool(do_sample), "seed": (int(seed) if seed is not None else None), "top_p": float(top_p), "top_k": int(top_k),
                 "temperature": float(temperature), "length_penalty": float(length_penalty),
                 "num_beams": int(num_beams), "repetition_penalty": float(repetition_penalty),
                 "max_mel_tokens": int(max_mel_tokens), "output_format": fmt,
@@ -1536,7 +1570,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             }
             summary = {
                 "text_chars": len(text), "preview": text[:60], "lang": lang, "mode": mode,
-                "output_format": fmt, "prompt": prompt_path.name,
+                "output_format": fmt, "prompt": prompt_path.name, "seed": seed,
             }
             try:
                 job = _JOB_QUEUE.submit(payload, summary)

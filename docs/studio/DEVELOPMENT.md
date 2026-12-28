@@ -311,3 +311,12 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 新增 `docs/studio/LICENSE_AND_VOICE_NOTES.md`：中英文营收门槛差异、商业许可、保留许可/修改声明、禁止用途、声音授权提醒；不是律师意见，也未做完整第三方 NOTICE 审计。确认 0.1.3 ZIP 内有根 LICENSE/LICENSE_ZH.txt/DISCLAIMER 和 checkpoints\LICENSE。
 - 0.1.3 ZIP 与哈希不变（本收尾的文档/验收工具是仓库和桌面补充，不在原 ZIP 中）。
 - GitHub 首页：原上游 IndexTTS README 用 `git mv` 保留为根 `README_UPSTREAM.md`；根 `README.md` 改为 Studio 0.1.3 入口（状态/哈希、功能、快速开始、验证、许可与上游链接），避免访客误以为这是官方 IndexTTS 的 README。`docs/README_*.md` 的 English 链接同步指向 `README_UPSTREAM.md`。
+
+
+## 0.1.4 候选：API 可选 seed（feat/seed，未发布）
+
+- 在 `/api/v1/tts` 与 `/api/v1/jobs` 增加可选 `seed`（整数 0–2147483647）。同步与异步都在推理锁内用同一个上下文管理器临时设置 Python `random`、NumPy、Torch（含 CUDA）随机种子；结束后恢复原 RNG 状态，即使推理异常也恢复。
+- 同步响应新增 `X-Indextts-Seed`；任务 summary 与历史记录也保留 seed。`接口文档.md` / API 文档页已写清：仅用于同环境同设置复现，不保证跨 GPU/驱动/版本逐位一致。
+- 新增 `tests/studio/test_seed.py` 2 条（同 seed 重复、不同 seed 不同、RNG 恢复、非法值 422、异步 worker 收到 seed）。CPU 测试 **75 passed, 2 skipped**。
+- 真实模型实机：同一 prompt/文本/设置、seed=20261228 连续两次输出 WAV SHA-256 完全相同（`1428f269…3770`）；seed=20261229 输出不同（`a2c53d72…c724`）。验证用服务已停止。
+- 该功能在 `feat/seed` 分支，未合并进 `studio`，**不在 0.1.3 ZIP 中**；是否发 0.1.4 待定。
