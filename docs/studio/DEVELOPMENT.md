@@ -244,3 +244,12 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 两端点共用的参数范围约束（`top_k` 0–100、`num_beams` 1–10、`temperature` 0.1–2.0、`length_penalty` -2–2、`repetition_penalty` 0.1–20，token 上限来自 `tts.cfg.gpt`）；上传音频最多 8 个、总量 100MB。
 - `demo.queue(status_update_rate="auto", max_size=20)` 替换误用的位置参数 `queue(20)`。
 - 源码态 CPU：**62 passed, 2 skipped**（7.40s）。真实模型验收：**2 passed in 50.93s**（同步 3.506s 音频、异步 1.591s 音频）。新增测试分布在 `test_api.py`、`test_api_step4.py`、`test_jobs.py`、`test_runtime.py`、`test_static_wiring.py`。**安装包/启动器 exe 尚未重打，安装态仍是旧代码。**
+
+## 便携整包交付（2026-12-28 下午）
+
+- 用户要求旧安装器/旧 ZIP/旧测试安装目录全部删除，只交付一个整软件便携 ZIP。
+- 新增 `start-portable.cmd`：先 `runtime\python\python.exe scripts\finalize_install.py` 重定位 `.venv\pyvenv.cfg`（Windows venv 记录绝对 home），再 `start "" "IndexTTS 2.5.exe"`；`start-webui.cmd` 也加了自动 finalize。
+- 从已验证的 0.1.1 安装态（slim .venv 5.58GB）覆盖提交 `7772d20` 最新源码/文档，删除 data/unins/.pytest_cache/__pycache__；加 README-FIRST 与 SHA256SUMS 清单。
+- 产出 `dist\IndexTTS-Studio-0.1.1-Portable-Windows-x64.zip`：10,279,579,128 字节，SHA-256 `1bc40e7dd5cb67b4480fcf625e7b9cf14bde0bf00c21def6874104a573b0726a`，ZIP64，34,629 文件/4,406 目录。
+- 验证：7za t 全过；解压到带空格的新路径后 `start-portable.cmd` 成功把 venv home 改到新路径，health OK，真实 TTS 返回 3.78s WAV；解压态 CPU 62 passed /2 skipped，env_check 通过，真实模型 e2e 2 passed in 48.30s；SHA256SUMS 逐文件校验 34627 entries, 0 missing, 0 mismatch。
+- 旧的 0.1.0/0.1.1 安装器 exe+bin、旧安装器 ZIP、D:\IndexTTS-Studio-0.1.1-Portable staging 与 D:\IndexTTS Portable Test 均已删除；当前 dist 只保留便携 ZIP 与 SHA256SUMS.txt。
