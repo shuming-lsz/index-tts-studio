@@ -312,3 +312,4 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 0.1.3 ZIP 与哈希不变（本收尾的文档/验收工具是仓库和桌面补充，不在原 ZIP 中）。
 - 发布下载：GitHub Release 正文、README、CURRENT、0.1.3 说明加入用户提供的百度网盘链接（提取码 1234）。曾完成六卷拆分并校验拼回哈希，但实测 GitHub 单连接上传仅约 0.16MB/s（39 分钟 23%），已取消并删除未完成附件与临时资产；改走网盘。
 - GitHub 首页：原上游 IndexTTS README 用 `git mv` 保留为根 `README_UPSTREAM.md`；根 `README.md` 改为 Studio 0.1.3 入口（状态/哈希、功能、快速开始、验证、许可与上游链接），避免访客误以为这是官方 IndexTTS 的 README。`docs/README_*.md` 的 English 链接同步指向 `README_UPSTREAM.md`。
+- README 首页重写为详细功能型：居中 logo/徽章、主界面截图 `docs/studio/images/studio-main.png`、功能与 API 表、系统要求、下载步骤、评测与文档地图；不改变 0.1.3 ZIP。

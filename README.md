@@ -1,60 +1,179 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/indextts_icon_dark.png"/>
+  <img src="assets/indextts_icon_light.png" width="300" alt="IndexTTS Studio"/>
+</picture>
+
 # IndexTTS Studio 0.1.3
 
-> IndexTTS 2.5 的本地 Windows 声音工作台。**这是基于上游的自用分叉，不是 IndexTTS 官方仓库。**
+**把 IndexTTS 2.5 变成可日用的本地 Windows 声音工作台。**
 
-当前交付是一个可离线运行的便携整包（模型、Python 运行时、WebUI、原生启动器都在包内），面向 Windows 10/11 x64 与 NVIDIA 显卡。它的特点是把零样本声音克隆、音色档案、多情感控制、原生窗口和本地 REST API 放在一个本地应用里。
+[![Version](https://img.shields.io/badge/version-0.1.3-6f42c1?style=flat-square)](https://github.com/shuming-lsz/index-tts-studio/releases/tag/v0.1.3-studio)
+[![Platform](https://img.shields.io/badge/Windows%2010%2F11-x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#系统要求)
+[![GPU](https://img.shields.io/badge/NVIDIA-CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](#系统要求)
+[![Tests](https://img.shields.io/badge/tests-73%20passed%20%7C%202%20skipped-2ea043?style=flat-square)](#质量与验证)
+[![Model License](https://img.shields.io/badge/model%20license-bilibili-lightgrey?style=flat-square)](#许可与声音)
 
-## 当前状态
+[功能一览](#功能一览) · [主界面](#主界面) · [下载与运行](#下载与运行) · [REST API](#rest-api-与自动化) · [文档地图](#文档地图)
 
-- 版本：**0.1.3**
-- 便携包：`dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip`（约 9.57 GiB，本目录是本地发布目录，不进 Git）
-- 百度网盘下载：[IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip](https://pan.baidu.com/s/1Wm0B1pwXJRxjU9EVpdSiaw?pwd=1234) · 提取码 `1234`（ZIP 超过 GitHub 单附件 2 GiB 上限，故走网盘）
+</div>
+
+> [!IMPORTANT]
+> 这是基于 [IndexTTS 2.5](https://github.com/index-tts/index-tts) 的自用分支，**不是 IndexTTS 官方仓库**。本页描述的是 `studio` 分支的 0.1.3 便携版。
+
+IndexTTS Studio 把零样本声音克隆、多情感控制、音色档案和本地 REST API 放进一个 Windows 桌面应用。**模型、Python 运行时、依赖和原生启动器都在包里**：解压后即可在本机使用，不需要把文本或参考音色发送到云端。
+
+## 主界面
+
+<p align="center">
+  <img src="docs/studio/images/studio-main.png" width="900" alt="IndexTTS Studio 主界面：参考音色、合成文本、生成结果、情感控制和输出设置">
+</p>
+<p align="center"><sub>主界面：左边选参考音色、输入台词，右边试听、下载和复用参数。</sub></p>
+
+## 功能一览
+
+### 生成语音
+
+- **零样本声音克隆**：给一段 5–15 秒的干净单人声音就能用，不需要训练模型。支持 **中文、英语、日语、西班牙语、阿拉伯语**。
+- **参考音色**：拖拽上传或录制；同一说话人可上传多段素材，系统做启发式质量评分并预选推荐素材。
+- **合成文本**：直接输入台词，支持长文本自动分段；`时长系数` 可在 0.5–2.0 之间调快慢。
+- **多种输出方式**：生成后在线试听、下载，可选 **WAV / MP3 / FLAC**，并指定本次输出文件夹。
+- **快速示例 / 生成历史**：点一条示例即可填入；历史记录把最近的台词、语言和时长留在本机，可一键复用。
+- **高级生成参数**：`top_p`、`top_k`、`temperature`、`num_beams`、`length_penalty`、`repetition_penalty`、`max_mel_tokens` 等。界面有分组折叠，日常用默认即可。
+
+### 情感控制
+
+| 方式 | 说明 |
+|---|---|
+| 跟参考相同 | 直接沿用参考音色里的说话语气。 |
+| 情感参考音频 | 上传另一段带情绪的声音作为情感参考，用 `emo_alpha` 调强度（默认 0.65）。 |
+| 情感向量 | 8 个维度：**喜 / 怒 / 哀 / 惧 / 厌恶 / 低落 / 惊喜 / 平静**，每个 0–1，可组合。 |
+
+> **音色提示**：强情感可能推高或压低音高、降低音色相似度。建议从 0.65 及以下试起；跨性别或跨音域时，尽量选同性别、音域相近的情感参考。界面与 API 文档已用五种语言附上这条提示，0.1.3 不会硬裁你输入的权重。
+
+### 音色档案
+
+- 把当前参考音色 + 生成参数存成命名档案，下次一键载入。
+- 每个档案有独立的**素材库**：可放同一人的多段音频，看时长、音质评分和建议，选一段用于生成；不同档案的素材和评分互不干扰。
+- 「用于生成」回到主界面；「音色素材库」只为当前选中的档案服务。模型实际只会使用选中的那条参考（最多前 15 秒）。
+
+### 桌面体验与数据
+
+- **原生 Windows 启动器** `IndexTTS 2.5.exe`：加载页、自动打开 WebUI，再次双击激活已有窗口；关闭窗口会停止 WebUI 并释放显存。
+- 备用入口 `start-webui.cmd`（控制台 + 默认浏览器）；启动器会自动处理中文路径。
+- 主界面有**浅色 / 深色 / 跟随系统**主题和界面语言切换；窄窗口会自动改用上下布局。
+- 设置、API Key、音色档案、历史、输出和日志都在本地 `data\`；可用 `INDEXTTS_STUDIO_DATA` 改位置。
+- 支持**屏幕录制**启动入口，方便在没有复杂录屏软件时演示生成。
+
+### REST API 与自动化
+
+服务随桌面窗口启动，默认地址 **http://127.0.0.1:7860/**；主页顶部可直接打开「API 文档」「API 管理」。
+
+| 你想做的事 | 接口 |
+|---|---|
+| 同步生成一段语音 | `POST /api/v1/tts` → 直接返回 WAV / MP3 / FLAC |
+| 提交长任务 / 批量任务 | `POST /api/v1/jobs` → `GET /api/v1/jobs/{id}` 查进度 → `GET /api/v1/jobs/{id}/audio` 取音频 |
+| 取消任务 | `POST /api/v1/jobs/{id}/cancel` |
+| 健康检查 | `GET /api/v1/health` |
+| 浏览管理台 | `http://127.0.0.1:7860/api/v1/admin`：在线试音、调用统计、API Key 管理 |
+| 批量文本 | `scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav`（一行一条，适合长列表） |
+
+- API Key 可不启用；启用后支持 `X-API-Key` 或 `Authorization: Bearer`。Key 只保存哈希和掩码，创建时展示一次。
+- 默认限制：文本 4000 字符；单个上传 50MB，最多 8 个参考、总上传 100MB；每 Key/IP 每分钟 60 次生成请求；队列最多 8 个。
+- 桌面版只监听 `127.0.0.1`，不接受 `--host 0.0.0.0`；管理写接口会拒绝跨站浏览器请求。生成请求和 WebUI 共用一把锁，避免两个推理抢 8GB 显存。
+- 完整字段、示例与错误码：[接口文档](docs/studio/接口文档.md)。
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=你好，这是一段通过 API 生成的语音。" -F "prompt_audio=@D:\IndexTTS-Studio-0.1.3-Portable\examples\voice_03.wav" -F "lang=ZH" -F "emotion_mode=same" -o output.wav
+```
+
+### 评测与可追溯性
+
+- **固定评测集**：24 条、覆盖中/英/日/西/阿，包含数字、人名、短句长句、情绪和跨语种；自动看字/词错误率、说话人相似度、时长、削波、静音、DC 等。
+- **人工盲听基线（0.1.2）**：24 条五维总分 **4.27 / 5**；发现并修复了句尾留白问题。
+- **0.1.3 句尾留白**：24 条复验后尾部静音最低 123.4ms（旧 3.9ms）；相关 4 条人工复听全部通过。
+- **强情感 A/B**：最稳档位为 `happy 0.45`、`melancholic 0.60`、`emo_alpha 0.65` 折中；跨性别/跨音域参考的基频牵引仍是已知局限。
+- 结果与局限详见 [当前状态](docs/studio/CURRENT.md) 与 [评测记录](evals/quality/)。
+
+## 系统要求
+
+| 项目 | 需要 / 已确认 |
+|---|---|
+| 系统 | Windows 10 / 11 x64 |
+| 显卡 | NVIDIA，8GB 显存已实测（RTX 4060 Laptop 8GB）；自动启用低显存模式 |
+| 空间 | 约 20GB 可用；ZIP 9.57 GiB，解压约 13.4GB |
+| 网络 | 便携包已含 6.76GB 模型与运行时；运行不需要在线下载模型 |
+| 依赖 | WebView2 Runtime；包内自带 Python 3.11、ffmpeg 和 CUDA 版 Torch |
+
+## 下载与运行
+
+**当前版本：IndexTTS Studio 0.1.3**
+
+- 百度网盘：[IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip](https://pan.baidu.com/s/1Wm0B1pwXJRxjU9EVpdSiaw?pwd=1234) · 提取码 **1234**
+- 大小：**10,279,922,739 字节**（约 9.57 GiB）
 - SHA-256：`50994934b7519c56c3ecda816a8ccfecb2ba188cca45a9c97c1d8d32449ca932`
-- 权威状态、验证范围与已知局限：[docs/studio/CURRENT.md](docs/studio/CURRENT.md)
-- 变更与使用：[0.1.3 便携版说明](docs/studio/0.1.3便携版说明.md) · [使用说明](docs/studio/使用说明.md) · [接口文档](docs/studio/接口文档.md)
+- ZIP 超过 GitHub 单个 Release 附件 2 GiB 上限，所以不挂 Releases Assets；请以这里和 [CURRENT.md](docs/studio/CURRENT.md) 的链接为准。下载后先核对 SHA-256。
 
-## 主要功能
+### 三步启动
 
-- 零样本声音克隆：5–15 秒参考人声，支持中文、英语、日语、西班牙语、阿拉伯语。
-- 三种情感控制：与参考相同、情感参考音频、8 维情感向量（喜/怒/哀/惧/厌恶/低落/惊喜/平静）。
-- 原生 Windows 启动器（加载页、自动开 WebUI、关闭释放显存）；控制台备用入口。
-- 音色档案、输出音频管理、本地 REST API 与 API 文档页、异步任务与 API Key 限制。
-- 固定 24 条五语种质量评测（Whisper CER/WER、WavLM 相似度、音频健康指标）与人工盲听基线。
+1. 把 ZIP 完整解压到**约 20GB 可用空间的新目录**，例如 `D:\IndexTTS-Studio-0.1.3-Portable`。不要直接在 ZIP 预览窗口里运行。
+2. 首次双击 **`start-portable.cmd`**，它把 `.venv\pyvenv.cfg` 重定位到当前目录并打开窗口；之后也可直接双击 `IndexTTS 2.5.exe`。
+3. 等模型加载完成，在 http://127.0.0.1:7860/ 开始生成。端口被占用时会自动选下一个空闲端口。
 
-## 0.1.3 修复
+> 如果 Windows 提示“未知发布者”：0.1.3 的 `IndexTTS 2.5.exe` 由**圆环科技部本地自签名证书**签名，还没有公共 CA 信任链。详细信息见 [0.1.3 便携版说明](docs/studio/0.1.3便携版说明.md)。
 
-- 非流式 IndexTTS 2.5 最终输出追加 **120ms 句尾安全留白**（24 条复验，4 条人工听感确认通过）。
-- 情感面板与文档新增音色提示（五种语言）：强情感可能改变音高音色；跨性别/跨音域时尽量选同性别或相近音域的情感参考。没有硬裁用户权重，默认 `emo_alpha=0.65` 不变。
-- 0.1.2 的 API 限流边界修复、共享生成锁、仅回环监听、Key 哈希、异步任务清理与 Windows Studio CI 保留。
+环境自检：`scripts\env_check.py`；模型校验：`scripts\verify_models.py --hash`。
 
-## 快速开始（便携包）
+## 0.1.3 更新
 
-1. 把 ZIP 完整解压到约 20GB 可用空间的新目录，例如 `D:\IndexTTS-Studio-0.1.3-Portable`。不要在压缩包预览里直接运行。
-2. 首次双击 `start-portable.cmd`；它把 `.venv\pyvenv.cfg` 重定位到当前目录并打开窗口。之后也可直接双击 `IndexTTS 2.5.exe`。
-3. 默认 WebUI：http://127.0.0.1:7860/ （如端口占用会自动换下一个），API 文档在 `/api/v1/docs`。
-4. 环境自检：`scripts\env_check.py`；模型哈希：`scripts\verify_models.py --hash`。
+- `IndexTTS 2.5` 非流式最终输出在 20ms 淡出后补 **120ms 安全静音**，缓解句尾被切；低显存分段只在最终拼接补一次。
+- 情感面板、五语种界面和 API 文档加入音色提示（高权重可能改变音高/音色；跨音域尽量选相近音域参考）。
+- 固定评测集、自动评分与人工盲听基线落入 `evals/quality/`。
+- 保留 0.1.2 的 API 限流边界修复、共享生成锁、仅本机监听、Key 哈希、异步任务清理与 Windows Studio CI。
 
-## 验证概览
+## 质量与验证
 
-- 最终 ZIP： `7z t` 通过（34,678 文件 / 4,419 目录），解压后包内 SHA256SUMS 34,676 条全部匹配。
-- Windows 10 + RTX 4060 Laptop 8GB：`env_check.py` 通过、模型 20 files/6.76GB SHA-256 通过、`73 passed, 2 skipped`、真实模型 E2E `2 passed`、`start-portable.cmd` health OK、实际生成 5.66s WAV。
-- GitHub Actions：Studio CI 已通过。
-- **尚未**在第二台干净 Windows 电脑实际验收；**没有公共可信签名**（当前为本地自签名，Windows 可能提示未知发布者）。
+- 最终 ZIP 通过 `7z t`：34,678 文件 / 4,419 目录；解压后包内 34,676 条 `SHA256SUMS.txt` 全部匹配。
+- 本机验证：`env_check.py` 通过、20 个模型文件/6.76GB 哈希通过、**73 passed, 2 skipped**、真实模型 E2E **2 passed**；`start-portable.cmd` 启动后实际生成 5.66 秒 WAV。
+- 尚未在第二台干净 Windows 电脑验收，也没有公共可信代码签名；验收步骤和脚本见 [干净电脑验收指南](docs/studio/CLEAN_MACHINE_ACCEPTANCE.md)。
+- 强情感音色漂移只做到提示与参数建议；模型层 F0 锚定、跨语种 happy 韵律、自动 WER 数字归一还在待办。
 
-## 发布与质量
+## 开发中
 
-- [当前状态](docs/studio/CURRENT.md)（唯一当前入口）
-- [干净 Windows 电脑验收指南](docs/studio/CLEAN_MACHINE_ACCEPTANCE.md)
-- [许可与声音授权注意事项](docs/studio/LICENSE_AND_VOICE_NOTES.md)
-- [开发记录与历史](docs/studio/DEVELOPMENT.md)
-- [固定评测与盲听基线](evals/quality/baselines/0.1.2/README.md)
-- [强情感 A/B 实验](evals/quality/experiments/emotion_guard_0.1.3/README.md)
-- 旧版本交付记录：[archive](docs/studio/archive/README.md)
+- `feat/seed` 分支（draft PR #1）：给 `/api/v1/tts` 和 `/api/v1/jobs` 增加可选 `seed`。同环境同设置下可复现随机采样，测试 75 passed / 2 skipped。**还未合并，不在 0.1.3 ZIP 里。**
+- 其他候选：模型层 F0/说话人锚定、评分用 WER 数字归一、固定种子批量评测。
+
+## 项目结构
+
+```text
+indextts/                  IndexTTS 2.5 推理与模型代码（上游）
+studio/                    工作台的 API、异步任务、档案、输出和路径
+webui.py                   Gradio 工作台界面
+packaging/                 Windows 启动器、安装与签名脚本
+scripts/                   env_check / verify_models / batch_tts / eval_quality 等
+evals/quality/             固定用例、基线、盲听记录和 A/B 实验
+docs/studio/               当前状态、使用说明、接口文档、开发记录
+```
+
+## 文档地图
+
+| 文档 | 用途 |
+|---|---|
+| [CURRENT.md](docs/studio/CURRENT.md) | **唯一当前状态入口**：版本、哈希、验证范围、已知局限 |
+| [使用说明](docs/studio/使用说明.md) | 安装、启动、工作台操作、API 和数据目录 |
+| [接口文档](docs/studio/接口文档.md) | `/api/v1/tts` 与异步任务所有字段、示例和限制 |
+| [0.1.3 便携版说明](docs/studio/0.1.3便携版说明.md) | 版本变化、来源、签名、最终验证 |
+| [干净电脑验收指南](docs/studio/CLEAN_MACHINE_ACCEPTANCE.md) | 在另一台 Windows 电脑一键验收 |
+| [许可与声音授权注意事项](docs/studio/LICENSE_AND_VOICE_NOTES.md) | 模型许可、声音授权、第三方声明提醒 |
+| [开发记录](docs/studio/DEVELOPMENT.md) | 历史、实现细节、实验和已知问题 |
+| [评测基线](evals/quality/baselines/0.1.2/README.md) · [A/B 实验](evals/quality/experiments/emotion_guard_0.1.3/README.md) | 固定评测结果与盲听证据 |
+| [历史归档](docs/studio/archive/README.md) | 0.1.1 / 0.1.2 旧交付记录（不是当前下载） |
 
 ## 许可与声音
 
-IndexTTS / bilibili indextts2 的模型权重和上游代码受 bilibili Model Use License Agreement 约束；根 `LICENSE`、`LICENSE_ZH.txt`、`DISCLAIMER` 为原文。只能使用你有权克隆的声音；公开分发前先看 [许可与声音授权注意事项](docs/studio/LICENSE_AND_VOICE_NOTES.md)（不是法律意见）。
+IndexTTS / bilibili indextts2 的模型权重和上游代码受 **bilibili Model Use License Agreement** 约束；根 `LICENSE`、`LICENSE_ZH.txt`、`DISCLAIMER` 为原文。只能使用你有权克隆的声音；公开分发前请先看 [许可与声音授权注意事项](docs/studio/LICENSE_AND_VOICE_NOTES.md)（不是法律意见）。
 
-## 上游
+## 上游与致谢
 
-上游项目：[index-tts/index-tts](https://github.com/index-tts/index-tts)。上游 README 原文保留在 [README_UPSTREAM.md](README_UPSTREAM.md)，入口/下载/状态以本页和 `docs/studio/CURRENT.md` 为准。
+基于 [index-tts/index-tts](https://github.com/index-tts/index-tts) 的 IndexTTS 2.5。上游 README 原文保留在 [README_UPSTREAM.md](README_UPSTREAM.md)；本仓库的 `studio` 改动、下载、版本和状态以本页与 [CURRENT.md](docs/studio/CURRENT.md) 为准。
