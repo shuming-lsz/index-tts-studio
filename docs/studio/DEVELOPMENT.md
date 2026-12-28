@@ -19,7 +19,7 @@ packaging/
   build.ps1               可复现的 PyInstaller 构建脚本
   build_installer.ps1     查找 ISCC 并编译 installer.iss
   installer.iss           离线安装包脚本（Inno Setup 6.7+）
-  version_info.txt        exe 版本资源（0.1.1）
+  version_info.txt        exe 版本资源（0.1.2）
   model_manifest.json     20 个模型文件的 size + SHA-256
   ChineseSimplified.isl   安装向导简体中文翻译
   app.ico / app-icon.png  图标
@@ -263,3 +263,10 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 源码态结果：**65 passed, 2 skipped**；干净 git worktree（不含 `.venv`、`runtime/`、`checkpoints/`）同样 **65 passed, 2 skipped**。
 - GitHub Actions 已实际通过：Studio CI / Studio Windows CPU tests 运行 [52237221769](https://github.com/shuming-lsz/index-tts-studio/actions/runs/52237221769)（提交 `6cb6d40`）成功，runner 日志为 **65 passed, 2 skipped, 4 warnings in 32.48s**。首次运行 52237094710 因 setup-python 找不到 Windows 的 3.11.13 而失败，已改为 3.11.9。
 - **`dist\IndexTTS-Studio-0.1.1-Portable-Windows-x64.zip` 还没有重打，仍不包含这次限流修复与 CI 文件。**
+
+## 2026-12-28 0.1.2 便携包重打
+
+- 版本升级：`studio/__init__.py`、`packaging/version_info.txt`、`packaging/installer.iss` 与测试同步到 `0.1.2`；`IndexTTS 2.5.exe` 用 `packaging/build.ps1`（PyInstaller 6.22.3）重新构建、由同一张圆环科技部自签名证书签名，FileVersion/ProductVersion = 0.1.2。
+- 底包：解压 0.1.1 Portable 的完整 runtime、模型与 slim `.venv`；目录改为 `IndexTTS-Studio-0.1.2-Portable`；覆盖当前 `studio` 源码（含 0.1.2 版本提交 `f4831ed`、限流修复、CI、`README-FIRST.txt` 与文档）；不重新下载或改动模型。
+- 暂存目录验证：`env_check.py` 通过；20 个模型文件 SHA-256 通过；`pytest tests\studio -q` = 65 passed, 2 skipped（24.13s）；`start-portable.cmd` 从暂存目录启动后 health ok（cuda:0、low_vram=true），同步 TTS HTTP 200，5.216 秒 WAV，约 6.3 秒；`scripts\test_real_model.cmd` = 2 passed in 42.54s（同步 3.506s 音频、异步 1.556s 音频）。
+- 交付：`dist\IndexTTS-Studio-0.1.2-Portable-Windows-x64.zip`；ZIP 大小与 SHA-256 见 `dist\SHA256SUMS.txt`。旧的 0.1.1 ZIP 已作废并删除，其记录保留在上面历史节。
