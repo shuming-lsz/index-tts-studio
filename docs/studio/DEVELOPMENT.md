@@ -258,7 +258,7 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 
 - `studio/api.py`：只有 `_check_key` 验证通过的 Key 才会写入本次请求的限流身份（`request.state.studio_rate_actor`）。默认未开启鉴权时，限流只按来源 IP；不能再靠每次换一个伪造的 `X-API-Key` 获得新桶。每次限流检查还会清理过期的 deque，避免长期运行时 `_RATE_HITS` 不断增长。
 - `tests/studio/test_api_step4.py`：新增 3 条回归测试（未鉴权时伪造 Key 头仍按 IP 共桶、不同已验证 Key 分桶、过期限流桶被清理），CPU 套件从 62 项增至 65 项。
-- 新增 `.github/workflows/studio-ci.yml`：Windows 上的 Studio CPU 测试，触发 `push` 的 `main` / `studio` 分支、`pull_request` 与手动运行；使用 Python 3.11.13、`uv run --extra test --extra webui pytest tests/studio -q`。真实模型 E2E 仍保持默认 skip，不进入普通 CI。
+- 新增 `.github/workflows/studio-ci.yml`：Windows 上的 Studio CPU 测试，触发 `push` 的 `main` / `studio` 分支、`pull_request` 与手动运行；使用 GitHub runner 可用的 Python 3.11.9、`uv run --extra test --extra webui pytest tests/studio -q`（首次运行发现 setup-python 无 Windows 3.11.13，已从 3.11.13 调整到 3.11.9）。真实模型 E2E 仍保持默认 skip，不进入普通 CI。
 - `tests/studio/test_launcher.py`：`find_root` 测试不再依赖本机未入库的 `.venv`，改为在临时目录构造迷你 checkout，使干净 CI 检出也能通过。
 - 源码态结果：**65 passed, 2 skipped**；干净 git worktree（不含 `.venv`、`runtime/`、`checkpoints/`）同样 **65 passed, 2 skipped**。GitHub 上尚未实际运行；需推送/开 PR 后确认 runner 日志。
 - **`dist\IndexTTS-Studio-0.1.1-Portable-Windows-x64.zip` 还没有重打，仍不包含这次限流修复与 CI 文件。**
