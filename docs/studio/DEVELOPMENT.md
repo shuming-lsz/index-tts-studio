@@ -212,6 +212,11 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 验收实测（RTX 4060 Laptop 8GB，cuda:0，low_vram）：同步 3.39s 音频，RMS -14.27 dBFS、活动帧 100%、削波 0.004%；异步 1.556s 音频。安装态用同样的两条测试通过（同步 3.39s、异步 1.637s 音频；结果因随机采样每次略有差异，所以用宽松门槛）。
 - 最新输出：源码态 `2 passed in 53.91s`；安装态 `2 passed in 47.69s`。报告落在 `dev-artifacts/real-model-e2e-0.1.1.json` 与 `real-model-e2e-installed-0.1.1.json`。
 
+### 单 ZIP 分发
+
+- `dist\IndexTTS-Studio-Setup-0.1.1-Windows-x64.zip`：7-Zip ZIP64（Deflate level1）单文件交付；含安装器 exe、-1.bin、README、内层 SHA256SUMS 与公钥证书。`7za t` 通过 + Windows tar 可列 + 全量解压后两文件 SHA-256 与原件一致。
+- 不能把 9.67GB payload 合成单个可执行 exe：实测 Windows 拒绝加载 >4GB PE（“不是有效的 Win32 应用程序”），signtool 对 ≥4GB PE 报 0x80070057；6.76GB 权重抽样约 93% 压缩率，压不到 4GB 以下。ZIP 本身无 Authenticode，只作为容器和哈希校验。
+
 ### 界面收尾
 
 - 隐藏 Gradio 5.45 页脚残留（“通过 API 使用 · 使用 Gradio 构建”）：`studio-ui.css` 用 `gradio-app:has(#studio-settings-button) footer { display:none !important }`。顶栏本来就有 API 文档/API 管理/设置，底部不再重复。
