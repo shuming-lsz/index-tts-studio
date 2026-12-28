@@ -48,12 +48,13 @@ def test_job_queue_runs_and_reports_result_and_progress():
 
 def test_job_queue_cap_and_cancel_queued():
     gate = threading.Event()
+    discarded = []
 
     def runner(job_id, payload, progress):
         gate.wait(5)
         return {"ok": True}
 
-    queue = JobQueue(runner, max_pending=2, keep_finished=10)
+    queue = JobQueue(runner, max_pending=2, keep_finished=10, on_discard=discarded.append)
     try:
         first = queue.submit({}, {})
         _wait_for(lambda: queue.get(first["id"])["status"] == "running")
@@ -63,8 +64,32 @@ def test_job_queue_cap_and_cancel_queued():
             queue.submit({}, {})
         canceled = queue.cancel(second["id"])
         assert canceled["status"] == "canceled"
+        assert discarded == [{}]
         gate.set()
         assert _final(queue, first["id"])["status"] == "succeeded"
+    finally:
+        gate.set()
+        queue.close()
+
+
+def test_job_queue_close_discards_queued_payloads():
+    gate = threading.Event()
+    discarded = []
+
+    def runner(job_id, payload, progress):
+        gate.wait(5)
+        return {"ok": True}
+
+    queue = JobQueue(runner, max_pending=4, on_discard=discarded.append)
+    try:
+        first = queue.submit({"id": 1}, {})
+        _wait_for(lambda: queue.get(first["id"])["status"] == "running")
+        second = queue.submit({"id": 2}, {})
+        third = queue.submit({"id": 3}, {})
+        queue.close(timeout=0.05)
+        assert sorted(p["id"] for p in discarded) == [2, 3]
+        assert queue.get(second["id"])["status"] == "canceled"
+        assert queue.get(third["id"])["status"] == "canceled"
     finally:
         gate.set()
         queue.close()

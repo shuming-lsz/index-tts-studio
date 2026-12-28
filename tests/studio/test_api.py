@@ -37,6 +37,24 @@ def test_admin_endpoints_only_allow_loopback(studio):
     assert studio.remote.get("/api/v1/admin/output-settings").status_code == 403
 
 
+def test_admin_writes_reject_cross_site_browser_requests(studio):
+    evil = studio.local.post(
+        "/api/v1/admin/keys", data={"name": "csrf"},
+        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+    )
+    assert evil.status_code == 403
+    assert studio.local.post(
+        "/api/v1/admin/keys", data={"name": "csrf"}, headers={"Sec-Fetch-Site": "cross-site"},
+    ).status_code == 403
+    assert studio.local.get("/api/v1/admin/keys").json()["keys"] == []
+
+    same_origin = studio.local.post(
+        "/api/v1/admin/keys", data={"name": "same-origin"},
+        headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert same_origin.status_code == 200, same_origin.text
+
+
 def test_api_key_lifecycle_guards_tts(studio, wav_factory):
     secret = "sk-pytest-key-123456"
     created = studio.local.post("/api/v1/admin/keys", data={"name": "pytest", "key": secret})
@@ -157,6 +175,24 @@ def test_tts_rejects_invalid_inputs_without_calling_model(studio, wav_factory):
         rendered = str(detail)
         assert needle.lower() in rendered.lower(), (overrides, rendered)
     assert studio.tts.calls == []
+
+
+def test_generation_parameters_are_bounded_on_both_endpoints(studio, wav_factory):
+    ref = wav_factory(studio.root / "ref.wav", seconds=0.3)
+    cases = [
+        ("top_k", "101"), ("top_k", "-1"),
+        ("num_beams", "11"), ("temperature", "2.01"),
+        ("length_penalty", "2.1"), ("repetition_penalty", "20.1"),
+        ("max_mel_tokens", "1816"), ("max_mel_tokens", "49"),
+        ("max_text_tokens_per_segment", "601"),
+        ("emo_alpha", "1.1"), ("top_p", "-0.01"),
+    ]
+    for path in ("/api/v1/tts", "/api/v1/jobs"):
+        for field, value in cases:
+            response = studio.local.post(path, data=tts_form(ref, **{field: value}))
+            assert response.status_code == 422, (path, field, value, response.text)
+    assert studio.tts.calls == []
+    assert studio.api._JOB_QUEUE.counts()["total"] == 0
 
 
 def test_output_settings_admin_roundtrip_uses_data_directory(studio):

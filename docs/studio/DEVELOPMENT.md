@@ -12,6 +12,7 @@ studio/
   voice.py                音色素材库、参考音频启发式评分
   output.py               输出格式、输出目录设置、ffmpeg 查找
   paths.py                数据目录的唯一来源
+  runtime.py              共享生成锁 + 按推理作用域设置 tts.gr_progress
   ui/studio-ui.js|css     工作台界面定制
 packaging/
   tts_window.py           原生窗口启动器（被冻结进 exe，必须自包含）
@@ -105,17 +106,18 @@ scripts\env_check.cmd
 
 测试依赖 pytest 9（已装在 `.venv`；`requirements-dev.txt` 有记录）：`uv pip install --python .venv\Scripts\python.exe pytest`。
 
-## 测试范围（tests/studio，55 项 CPU 测试 + 2 项显式开启的真实模型验收）
+## 测试范围（tests/studio，62 项 CPU 测试 + 2 项显式开启的真实模型验收）
 
 - `test_paths.py`：数据目录默认值、环境变量覆盖、目录创建。
 - `test_output.py`：设置读写、相对目录解析、唯一文件名、WAV 导出、ffmpeg 查找顺序。
 - `test_api.py`：健康检查、鉴权、API Key 管理（仅本机）、TTS 参数校验与成功路径（FakeTTS）、向量解析、输出设置。
 - `test_voice.py`：素材入库、去重、排序、删除（合成音频实际跑启发式分析）。
 - `test_launcher.py`：find_root、data 目录对齐、忙端口自动跳过、health 探针、已有实例识别、源码静态检查。
-- `test_static_wiring.py`：webui 接入编译检查、UI 资源位置、安装包脚本静态检查。
+- `test_static_wiring.py`：webui 接入编译检查、默认只监听回环地址、进度槽与队列参数、UI 资源位置、安装包脚本静态检查。
+- `test_runtime.py`：`inference_slot` 串行化生成并阻止等待请求提前写共享 `gr_progress`。
 - `test_model_manifest.py`：manifest 结构、大小/SHA-256 校验逻辑、finalize_install 重写 venv home。
 - `test_jobs.py`：JobQueue 成功/失败、进度、队列上限、排队取消、运行中 best-effort 取消。
-- `test_api_step4.py`：Key 哈希存储与迁移、query 参数拒绝、限流、大小限制、对外路径策略、jobs API 全流程与鉴权。
+- `test_api_step4.py`：Key 哈希存储与迁移、query 参数拒绝、限流、上传数量/总量限制、管理接口跨站拒绝、jobs API 全流程与鉴权、排队取消与启动残留清理。
 - `test_history_and_stats.py`：history.jsonl 读写/轮转，api-stats.json 持久化。
 - `test_real_model_e2e.py`：默认 skip；`INDEXTTS_RUN_REAL_MODEL=1`（`scripts\test_real_model.cmd`）时真正启动模型，验证同步 API、异步任务、WAV 信号指标、历史/统计。
 
@@ -161,15 +163,15 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 
 - `data/api-keys.json` 版本 2：只存 `key_hash = sha256(secret)` 和 `key_masked`，**不存明文**；旧的 `key` 明文条目在首次 `_load_key_store()` 时自动迁移成哈希。`/reveal` 接口和管理台的「显示/复制」已删除；新建 Key 时响应里的 `secret` 只返回这一次。
 - `_extract_api_key` 只读 `X-API-Key` / `Authorization: Bearer`，去掉了 URL `api_key` 查询参数。
-- 限制常量在 `studio/api.py` 顶部：`MAX_TEXT_CHARS=4000`、`MAX_UPLOAD_BYTES=50MB`、`RATE_LIMIT_PER_MINUTE=60`、`MAX_PENDING_JOBS=8`。超限分别返回 413/429（429 带 Retry-After）。
-- 当 `--host` 不是 127.0.0.1/localhost/::1 时 `_check_path_policy` 禁用 `prompt_audio_path`/`emo_audio_path`，`output_dir` 只能是 data 下的相对路径（禁绝对路径和 `..`）；health 返回 `local_paths_allowed`。
+- 限制常量在 `studio/api.py` 顶部：`MAX_TEXT_CHARS=4000`、`MAX_UPLOAD_BYTES=50MB`、`MAX_TOTAL_UPLOAD_BYTES=100MB`、`MAX_PROMPT_AUDIO_FILES=8`、`RATE_LIMIT_PER_MINUTE=60`、`MAX_PENDING_JOBS=8`。超限分别返回 413/429（429 带 Retry-After）。生成数值参数用 `Form(ge=, le=)` 约束，与界面滑块一致；`max_mel_tokens`/`max_text_tokens_per_segment` 上限来自加载的 `tts.cfg.gpt`。
+- WebUI 的 `--host` 默认 127.0.0.1，CLI 启动前拒绝其他 host；API Key 只保护 REST 路由，不把 Gradio 页面当作可对外暴露的入口。管理写接口另校验 `Origin` / `Sec-Fetch-Site`，拒绝跨站浏览器请求。`register_studio_api` 中仍保留按 loopback 判断的 `_check_path_policy` 作为库级防线（health 返回 `local_paths_allowed`）。
 
 ### 异步任务
 
 - `studio/jobs.py` 的 JobQueue：单 worker daemon 线程、FIFO、condvar；状态 queued/running/succeeded/failed/canceled；快照字段 progress(0–1)、stage、position、时间戳、summary、error、result；`_file` 等私有字段不出现在快照里。
 - 接口（都在 `register_studio_api` 内）：`POST /api/v1/jobs`（202 + Location）→ `GET /api/v1/jobs/{id}` → `GET .../audio`；`POST .../cancel`；`GET /api/v1/jobs`。
-- runner 在 `_GENERATION_LOCK` 内把 `tts.gr_progress` 设为该任务的 progress 回调；回调发现 `cancel_requested` 就抛 `JobCancelled`。排队任务取消立即生效；运行中取消依赖下一次进度回调（best effort）。
-- 上传音频在提交时存到 `data/jobs/req_<随机>/`，成功导出到 data/outputs 后在 finally 删除工作目录；失败/取消也清理。任务状态只在内存，重启即失效（输出文件保留）。
+- `studio/runtime.py` 的 `inference_slot(tts, progress)` 同时持有 `GENERATION_LOCK` 并设置 `tts.gr_progress`：WebUI、同步 API 和异步任务都只能进入该槽后写共享回调，避免等待中的 WebUI 请求覆盖正在跑的任务的进度回调。异步回调发现 `cancel_requested` 就抛 `JobCancelled`。排队任务取消立即生效；运行中取消依赖下一次进度回调（best effort）。
+- 上传音频在提交时存到 `data/jobs/req_<随机>/`，成功导出到 data/outputs 后在 finally 删除工作目录；失败也清理。排队取消通过 `JobQueue(on_discard=...)` 立即删除其工作目录，`close()` 同样处理残留排队任务，注册 API 时清除上次进程遗留的 `req_*`。任务状态只在内存，重启即失效（输出文件保留）。
 - 成功的同步 API / 任务 / UI 生成都会写 `data/history.jsonl`（最近 200 条，`studio/history.py`）。
 
 ### 统计、日志、UI、批量
@@ -233,3 +235,12 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 源码目录 CPU 测试：55 passed, 2 skipped（skip 的两个是真实模型测试，需 `scripts\test_real_model.cmd`）。
 - 安装态测试/自检/真实模型验收：见最终交付报告 `docs/studio/0.1.1交付报告.md` 与 `dev-artifacts/`。
 - 遗留：未取得公共可信签名；未在 VMware 内安装（登录受阻）；未做主观盲听音质评分；CUDA 仍然只在 RTX 4060 Laptop 8GB 上验证。
+
+## 2026-12-28：安全、并发与清理修复（源码态；未重打包）
+
+- `webui.py` 的 `--host` 默认从 0.0.0.0 改为 127.0.0.1，并对非回环 host 在启动前 `parser.error`；更正 API 内置文档与 `接口文档.md` 中“用 API Key 即可安全开放局域网”的错误建议。管理写接口新增 Origin / Sec-Fetch-Site 校验，拒绝恶意网页从本机浏览器发起的跨站 POST。
+- `studio/runtime.py`：统一 `GENERATION_LOCK` 与 `inference_slot(tts, progress)`；WebUI 在拿到槽后才写 `tts.gr_progress`，同步 API 和异步任务也复用同一上下文管理器。
+- `JobQueue(on_discard=...)`：取消排队任务和 close 取消的排队任务都立即删除上传工作目录；注册 API 时清扫上次进程遗留的 `data/jobs/req_*`。
+- 两端点共用的参数范围约束（`top_k` 0–100、`num_beams` 1–10、`temperature` 0.1–2.0、`length_penalty` -2–2、`repetition_penalty` 0.1–20，token 上限来自 `tts.cfg.gpt`）；上传音频最多 8 个、总量 100MB。
+- `demo.queue(status_update_rate="auto", max_size=20)` 替换误用的位置参数 `queue(20)`。
+- 源码态 CPU：**62 passed, 2 skipped**（7.40s）。真实模型验收：**2 passed in 50.93s**（同步 3.506s 音频、异步 1.591s 音频）。新增测试分布在 `test_api.py`、`test_api_step4.py`、`test_jobs.py`、`test_runtime.py`、`test_static_wiring.py`。**安装包/启动器 exe 尚未重打，安装态仍是旧代码。**

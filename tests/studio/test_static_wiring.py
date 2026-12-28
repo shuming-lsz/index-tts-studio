@@ -15,6 +15,15 @@ def test_webui_static_compile_and_wiring():
     assert "analytics_enabled=False" in source
 
 
+def test_webui_only_binds_loopback_and_uses_the_shared_progress_slot():
+    source = (ROOT / "webui.py").read_text(encoding="utf-8")
+    assert 'parser.add_argument("--host", type=str, default="127.0.0.1"' in source
+    assert 'if cmd_args.host.strip().lower() not in ("127.0.0.1", "localhost", "::1"):' in source
+    assert "tts.gr_progress = progress" not in source
+    assert "with inference_slot(tts, progress):" in source
+    assert 'demo.queue(status_update_rate="auto", max_size=20)' in source
+
+
 def test_studio_ui_assets_live_inside_package():
     ui = ROOT / "studio" / "ui"
     assert (ui / "studio-ui.js").is_file()

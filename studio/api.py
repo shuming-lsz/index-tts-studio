@@ -20,12 +20,13 @@ import uuid
 import wave
 from collections import deque
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from . import history as studio_history
 from . import output as studio_output
 from . import voice as studio_voice
 from .paths import data_root
+from .runtime import GENERATION_LOCK, inference_slot
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -40,6 +41,8 @@ EMO_LABELS = ("喜", "怒", "哀", "惧", "厌恶", "低落", "惊喜", "平静"
 # API safety limits (Step 4). They apply to /api/v1/tts and /api/v1/jobs.
 MAX_TEXT_CHARS = 4000
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_TOTAL_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_PROMPT_AUDIO_FILES = 8
 RATE_LIMIT_PER_MINUTE = 60
 MAX_PENDING_JOBS = 8
 _RATE_LOCK = threading.Lock()
@@ -48,7 +51,7 @@ _RATE_WINDOW_SECONDS = 60.0
 
 # Re-used by the WebUI's tts.infer wrapper and by API handlers, so only one
 # generation at a time can use the 8GB card.
-_GENERATION_LOCK = threading.RLock()
+_GENERATION_LOCK = GENERATION_LOCK  # backwards-compatible alias
 _REGISTERED = False
 
 _API_STARTED_AT = time.time()
@@ -292,9 +295,28 @@ def _is_local_request(request: Request) -> bool:
     return host in ("127.0.0.1", "::1", "localhost")
 
 
+_UNSAFE_ADMIN_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
 def _require_admin(request: Request) -> None:
     if not _is_local_request(request):
         raise HTTPException(status_code=403, detail="API Key 管理只允许在本机 127.0.0.1 打开管理台时操作。")
+    # A malicious page opened in the user's browser can send a simple form POST
+    # to localhost; the socket source is still 127.0.0.1.  Reject cross-site
+    # browser writes by checking the browser-supplied origin headers.  Native
+    # local clients (curl, tests) do not send Origin/Sec-Fetch-Site and remain
+    # allowed because a remote website cannot make such a request.
+    if request.method.upper() in _UNSAFE_ADMIN_METHODS:
+        site = request.headers.get("sec-fetch-site", "").strip().lower()
+        if site and site not in ("same-origin", "none"):
+            raise HTTPException(status_code=403, detail="拒绝跨站管理请求。")
+        origin = request.headers.get("origin", "").strip()
+        if origin:
+            parsed = urlsplit(origin)
+            host = (request.headers.get("host", "") or "").strip().lower()
+            if (parsed.scheme.lower() != request.url.scheme.lower()
+                    or parsed.netloc.lower() != host):
+                raise HTTPException(status_code=403, detail="拒绝跨站管理请求。")
 
 def _parse_vector(raw: Optional[str]) -> Optional[list[float]]:
     if raw is None or not raw.strip():
@@ -344,6 +366,23 @@ def _save_upload(upload: UploadFile, folder: Path, stem: str) -> Path:
     p = folder / (stem + suffix)
     p.write_bytes(data)
     return p
+
+
+def _check_upload_budget(prompt_audio: Optional[UploadFile], prompt_audios: Optional[list[UploadFile]], emo_audio: Optional[UploadFile]) -> None:
+    """Bound the number and total declared size of reference uploads."""
+    candidates = list(prompt_audios or [])
+    if len(candidates) > MAX_PROMPT_AUDIO_FILES:
+        raise HTTPException(status_code=413, detail="prompt_audios 最多 " + str(MAX_PROMPT_AUDIO_FILES) + " 个文件。")
+    uploads = ([prompt_audio] if prompt_audio is not None else []) + candidates
+    if emo_audio is not None:
+        uploads.append(emo_audio)
+    total = 0
+    for upload in uploads:
+        size = getattr(upload, "size", None)
+        if isinstance(size, int) and size > 0:
+            total += size
+    if total > MAX_TOTAL_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="上传音频总大小最多 " + str(MAX_TOTAL_UPLOAD_BYTES // (1024 * 1024)) + " MB。")
 
 
 def _resolve_file(value: Optional[str], field: str, root: Path) -> Optional[Path]:
@@ -529,7 +568,7 @@ open("output.wav", "wb").write(r.content)</pre>
 # 或
 X-API-Key: &lt;你的 Key&gt;</pre>
 <p>Key 只以 SHA-256 哈希 + 掩码保存在本机的 <code>data/api-keys.json</code>，创建后无法再查看原文。管理台的 Key 操作只接受本机 <code>127.0.0.1</code> 访问。环境变量 <code>INDEXTTS_API_KEY</code> 仍可继续使用，并在管理台里显示为已生效。</p>
-<p class="warn">如果要把 WebUI/API 暴露到局域网：给 <code>--host</code> 设 <code>0.0.0.0</code>，并在管理台添加 Key、打开鉴权（或设置 INDEXTTS_API_KEY）。WebUI 页面也会对同一网络开放，请只在可信网络下使用。</p>
+<p class="warn">本桌面版只允许本机监听：启动器和 CLI 默认使用 <code>127.0.0.1</code>，传入其他 <code>--host</code> 会被拒绝。不要直接暴露 Gradio 页面：API Key 只保护这里的 REST 路由，并不能替代对网页本身的访问控制。如确需远程调用，请在独立的鉴权网关后只转发所需的 <code>/api/v1</code> 路由，不要转发 WebUI、管理台或统计接口。</p>
 
 <h2>多个参考音频</h2>
 <p>同一表单字段 <code>prompt_audios</code> 可以重复传多个文件；系统会自动挑出推荐分最高的一条， 模型仍然只使用这一条。返回头里 <code>X-Indextts-Prompt-Count</code> 是候选数，<code>X-Indextts-Prompt-Score</code> 是所选素材的推荐分，<code>X-Indextts-Prompt</code> 是 URL 编码后的文件名。</p>
@@ -554,10 +593,10 @@ curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/cancel"</pr
 <p>任务状态：queued → running → succeeded / failed / canceled。队列最多同时保留 8 个排队+运行任务（可调），满了返回 429。任务状态只在内存中，服务重启后旧任务号失效；已生成的文件仍在 data/outputs。也可以用命令行批量：<code>.venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav</code>。</p>
 <h2>限制与安全</h2>
 <ul>
-<li>单次 text 最长 4000 字符（超了 413）；单个上传音频最长 50 MB。</li>
+<li>单次 text 最长 4000 字符（超了 413）；单个上传音频最长 50 MB，参考音频最多 8 个、上传总量最多 100 MB。</li>
 <li>每个 API Key（或同一 IP）每分钟最多 60 次生成请求，超过返回 429 + Retry-After。</li>
 <li>API Key 只在请求头 <code>X-API-Key</code> 或 <code>Authorization: Bearer</code> 里传；不再接受 URL 查询参数。服务端只保存 SHA-256 哈希和掩码，创建时显示一次的 secret 请自己保存好。</li>
-<li>当 --host 不是 127.0.0.1/::1/localhost 时，禁用 prompt_audio_path 和 emo_audio_path，output_dir 只能是 data 下的相对路径（不能是绝对路径或含 ..）。对外使用时务必开启 API Key 鉴权。</li>
+<li>桌面版只允许本机监听；传入其他 --host 会在启动前被拒绝。管理写接口还会校验 Origin / Sec-Fetch-Site，拒绝恶意网页发起的跨站请求。</li>
 <li>生成成功会写入 data/history.jsonl；API 调用统计也持久化到 data/api-stats.json。</li>
 </ul>
 </main></body></html>'''
@@ -669,7 +708,7 @@ audio{width:100%;margin-top:12px;display:none}
 <section class="panel">
   <h2>接口入口</h2>
   <div class="endpoint"><span class="url" id="vUrl">…</span><button type="button" id="copyBtn">复制地址</button></div>
-  <p class="note">默认仅本机可访问。要开放到局域网，请用 <code>--host 0.0.0.0</code> 启动，并设置环境变量 <code>INDEXTTS_API_KEY</code>。</p>
+<p class="note">仅本机可访问（127.0.0.1）；不支持用 <code>--host 0.0.0.0</code> 对外暴露。API Key 只保护 REST 路由，WebUI 页面本身没有 Key 鉴权；远程接入必须另设只转发所需 API 路由的鉴权网关。</p>
 </section>
 <section class="panel">
   <h2>调用统计</h2>
@@ -861,6 +900,19 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
     studio_data = data_root(root)
     studio_data.mkdir(parents=True, exist_ok=True)
     loopback_only = str(host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+    gpt_cfg = getattr(getattr(tts, "cfg", None), "gpt", None)
+
+    def _configured_limit(name: str, fallback: int) -> int:
+        try:
+            value = int(getattr(gpt_cfg, name, fallback) or fallback)
+        except (TypeError, ValueError):
+            value = fallback
+        return value if value > 0 else fallback
+
+    # Keep the API's ranges aligned with the sliders in the WebUI.  Values
+    # beyond these can exhaust 8GB VRAM or hang a request for a very long time.
+    max_mel_tokens_limit = _configured_limit("max_mel_tokens", 1815)
+    max_text_tokens_limit = _configured_limit("max_text_tokens", 600)
     _KEY_STORE_PATH = studio_data / "api-keys.json"
     tmp_root = studio_data / "outputs" / "api_tmp"
     tmp_root.mkdir(parents=True, exist_ok=True)
@@ -1063,21 +1115,22 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         emo_audio: Optional[UploadFile] = File(None, description="情感参考音频文件（reference 模式）"),
         emo_audio_path: Optional[str] = Form(None, description="本机上的情感参考音频路径（reference 模式）"),
         emo_vector: Optional[str] = Form(None, description="8 维情感向量 JSON 数组，或 {happy:0.8} 这样的对象"),
-        emo_alpha: float = Form(0.65, description="情感参考音频权重 0–1"),
-        duration_factor: float = Form(1.0, description="时长系数 0.5–2.0"),
-        max_text_tokens_per_segment: int = Form(120, description="分句最大 token 数"),
-        top_p: float = Form(0.8),
-        top_k: int = Form(30),
-        temperature: float = Form(0.8),
-        length_penalty: float = Form(0.0),
-        num_beams: int = Form(3),
-        repetition_penalty: float = Form(10.0),
-        max_mel_tokens: int = Form(1500),
+        emo_alpha: float = Form(0.65, ge=0.0, le=1.0, description="情感参考音频权重 0–1"),
+        duration_factor: float = Form(1.0, ge=0.5, le=2.0, description="时长系数 0.5–2.0"),
+        max_text_tokens_per_segment: int = Form(120, ge=20, le=max_text_tokens_limit, description="分句最大 token 数"),
+        top_p: float = Form(0.8, ge=0.0, le=1.0),
+        top_k: int = Form(30, ge=0, le=100),
+        temperature: float = Form(0.8, ge=0.1, le=2.0),
+        length_penalty: float = Form(0.0, ge=-2.0, le=2.0),
+        num_beams: int = Form(3, ge=1, le=10),
+        repetition_penalty: float = Form(10.0, ge=0.1, le=20.0),
+        max_mel_tokens: int = Form(1500, ge=50, le=max_mel_tokens_limit),
         do_sample: bool = Form(True),
     ) -> Response:
         _check_key(request)
         _enforce_rate_limit(request)
         _check_path_policy(loopback_only, prompt_audio_path, emo_audio_path, output_dir)
+        _check_upload_budget(prompt_audio, prompt_audios, emo_audio)
         text = (text or "").strip()
         if not text:
             raise HTTPException(status_code=422, detail="text 不能为空。")
@@ -1172,9 +1225,9 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 output_path = tdir / "result.wav"
                 wav_temp = output_path
                 started = time.time()
-                with _GENERATION_LOCK:
-                    # Do not let a stale Gradio Progress object from another request break API inference.
-                    tts.gr_progress = None
+                # inference_slot owns both the lock and the shared progress
+                # attribute; don't write tts.gr_progress outside this block.
+                with inference_slot(tts, None):
                     try:
                         tts.infer(
                             spk_audio_prompt=str(prompt_path),
@@ -1252,6 +1305,23 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
     # ------------------------------------------------------------------
     job_root = studio_data / "jobs"
     job_root.mkdir(parents=True, exist_ok=True)
+    # Job state is in memory only.  Anything left over from an earlier process
+    # (including a hard shutdown) is therefore unreachable and safe to remove.
+    for stale in job_root.glob("req_*"):
+        if stale.is_dir():
+            shutil.rmtree(stale, ignore_errors=True)
+
+    def _discard_job_workdir(payload: dict) -> None:
+        raw = payload.get("work_dir") if isinstance(payload, dict) else None
+        if not raw:
+            return
+        try:
+            target = Path(str(raw)).resolve()
+            target.relative_to(job_root.resolve())
+        except (OSError, ValueError):
+            return
+        if target != job_root.resolve() and target.name.startswith("req_"):
+            shutil.rmtree(target, ignore_errors=True)
 
     def _run_tts_job(job_id: str, payload: dict, progress) -> dict:
         """Executed by JobQueue's single worker thread."""
@@ -1261,35 +1331,30 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         fmt = str(payload["output_format"])
         try:
             progress(0.01, "等待 GPU")
-            with _GENERATION_LOCK:
-                tts.gr_progress = progress
-                try:
-                    tts.infer(
-                        spk_audio_prompt=str(payload["prompt_path"]),
-                        text=str(payload["text"]),
-                        output_path=str(wav_path),
-                        lang=str(payload["lang"]),
-                        emo_audio_prompt=(str(payload["emo_audio_path"]) if payload.get("emo_audio_path") else None),
-                        emo_alpha=float(payload["emo_alpha"]),
-                        emo_vector=(list(payload["emo_vector"]) if payload.get("emo_vector") is not None else None),
-                        use_emo_text=False,
-                        emo_text=None,
-                        use_random=False,
-                        verbose=False,
-                        max_text_tokens_per_segment=int(payload["max_text_tokens_per_segment"]),
-                        duration_factor=float(payload["duration_factor"]),
-                        do_sample=bool(payload["do_sample"]),
-                        top_p=float(payload["top_p"]),
-                        top_k=(int(payload["top_k"]) if int(payload["top_k"]) > 0 else None),
-                        temperature=float(payload["temperature"]),
-                        length_penalty=float(payload["length_penalty"]),
-                        num_beams=int(payload["num_beams"]),
-                        repetition_penalty=float(payload["repetition_penalty"]),
-                        max_mel_tokens=int(payload["max_mel_tokens"]),
-                    )
-                finally:
-                    if getattr(tts, "gr_progress", None) is progress:
-                        tts.gr_progress = None
+            with inference_slot(tts, progress):
+                tts.infer(
+                    spk_audio_prompt=str(payload["prompt_path"]),
+                    text=str(payload["text"]),
+                    output_path=str(wav_path),
+                    lang=str(payload["lang"]),
+                    emo_audio_prompt=(str(payload["emo_audio_path"]) if payload.get("emo_audio_path") else None),
+                    emo_alpha=float(payload["emo_alpha"]),
+                    emo_vector=(list(payload["emo_vector"]) if payload.get("emo_vector") is not None else None),
+                    use_emo_text=False,
+                    emo_text=None,
+                    use_random=False,
+                    verbose=False,
+                    max_text_tokens_per_segment=int(payload["max_text_tokens_per_segment"]),
+                    duration_factor=float(payload["duration_factor"]),
+                    do_sample=bool(payload["do_sample"]),
+                    top_p=float(payload["top_p"]),
+                    top_k=(int(payload["top_k"]) if int(payload["top_k"]) > 0 else None),
+                    temperature=float(payload["temperature"]),
+                    length_penalty=float(payload["length_penalty"]),
+                    num_beams=int(payload["num_beams"]),
+                    repetition_penalty=float(payload["repetition_penalty"]),
+                    max_mel_tokens=int(payload["max_mel_tokens"]),
+                )
             if not wav_path.is_file() or wav_path.stat().st_size < 100:
                 raise RuntimeError("IndexTTS did not produce an output WAV.")
             progress(0.95, "导出音频")
@@ -1334,7 +1399,9 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             _JOB_QUEUE.close()
     except Exception:
         pass
-    _JOB_QUEUE = JobQueue(_run_tts_job, max_pending=MAX_PENDING_JOBS)
+    _JOB_QUEUE = JobQueue(
+        _run_tts_job, max_pending=MAX_PENDING_JOBS, on_discard=_discard_job_workdir,
+    )
 
     @app.post("/api/v1/jobs", summary="提交异步语音合成任务")
     def create_job(
@@ -1350,21 +1417,22 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         emo_audio: Optional[UploadFile] = File(None),
         emo_audio_path: Optional[str] = Form(None),
         emo_vector: Optional[str] = Form(None),
-        emo_alpha: float = Form(0.65),
-        duration_factor: float = Form(1.0),
-        max_text_tokens_per_segment: int = Form(120),
-        top_p: float = Form(0.8),
-        top_k: int = Form(30),
-        temperature: float = Form(0.8),
-        length_penalty: float = Form(0.0),
-        num_beams: int = Form(3),
-        repetition_penalty: float = Form(10.0),
-        max_mel_tokens: int = Form(1500),
+        emo_alpha: float = Form(0.65, ge=0.0, le=1.0),
+        duration_factor: float = Form(1.0, ge=0.5, le=2.0),
+        max_text_tokens_per_segment: int = Form(120, ge=20, le=max_text_tokens_limit),
+        top_p: float = Form(0.8, ge=0.0, le=1.0),
+        top_k: int = Form(30, ge=0, le=100),
+        temperature: float = Form(0.8, ge=0.1, le=2.0),
+        length_penalty: float = Form(0.0, ge=-2.0, le=2.0),
+        num_beams: int = Form(3, ge=1, le=10),
+        repetition_penalty: float = Form(10.0, ge=0.1, le=20.0),
+        max_mel_tokens: int = Form(1500, ge=50, le=max_mel_tokens_limit),
         do_sample: bool = Form(True),
     ) -> JSONResponse:
         _check_key(request)
         _enforce_rate_limit(request)
         _check_path_policy(loopback_only, prompt_audio_path, emo_audio_path, output_dir)
+        _check_upload_budget(prompt_audio, prompt_audios, emo_audio)
         text = (text or "").strip()
         if not text:
             raise HTTPException(status_code=422, detail="text 不能为空。")

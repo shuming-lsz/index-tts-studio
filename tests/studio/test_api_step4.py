@@ -121,6 +121,23 @@ def test_text_and_upload_size_limits(studio, wav_factory, monkeypatch):
     assert "过大" in response.json()["detail"]
 
 
+def test_upload_count_and_total_size_are_bounded(studio, monkeypatch):
+    for path in ("/api/v1/tts", "/api/v1/jobs"):
+        data = {"text": "你好", "lang": "ZH", "emotion_mode": "same"}
+        too_many = [("prompt_audios", (f"ref-{i}.wav", b"RIFFxxxx", "audio/wav")) for i in range(9)]
+        response = studio.local.post(path, data=data, files=too_many)
+        assert response.status_code == 413, (path, response.text)
+        assert "最多" in response.json()["detail"]
+
+        monkeypatch.setattr(studio.api, "MAX_TOTAL_UPLOAD_BYTES", 100)
+        response = studio.local.post(
+            path, data=data, files=[("prompt_audios", ("big.wav", b"x" * 101, "audio/wav"))],
+        )
+        assert response.status_code == 413, (path, response.text)
+        assert "总大小" in response.json()["detail"]
+    assert studio.tts.calls == []
+
+
 def test_path_policy_blocks_local_paths_only_when_exposed():
     from studio.api import _check_path_policy
 
@@ -193,14 +210,19 @@ def test_jobs_queue_cap_and_cancel_queued_via_api(studio, wav_factory):
         assert full.status_code == 429
         q._max_pending = old_max
 
+        jobs_dir = studio.root / "data" / "jobs"
+        before_second = {p.name for p in jobs_dir.iterdir() if p.is_dir()}
         second = studio.local.post("/api/v1/jobs", data=tts_form(ref))
         assert second.status_code == 202
         second_id = second.json()["id"]
         assert second.json()["status"] == "queued"
+        second_dirs = {p.name for p in jobs_dir.iterdir() if p.is_dir()} - before_second
+        assert len(second_dirs) == 1
         canceled = studio.local.post("/api/v1/jobs/" + second_id + "/cancel")
         assert canceled.status_code == 200
         assert canceled.json()["status"] == "canceled"
         assert studio.local.get("/api/v1/jobs/" + second_id + "/audio").status_code == 409
+        assert not any((jobs_dir / name).exists() for name in second_dirs)
 
         gate.set()
         final = wait_job(studio, first_id)
@@ -223,3 +245,28 @@ def test_jobs_require_auth_when_key_enabled(studio, wav_factory):
     assert allowed.status_code == 202
     final = wait_job(studio, allowed.json()["id"], headers={"X-API-Key": secret})
     assert final["status"] == "succeeded"
+
+
+def test_register_removes_stale_job_dirs_from_a_previous_process(tmp_path):
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    import studio.api as api
+
+    stale = tmp_path / "app" / "data" / "jobs" / "req_stale_leftover"
+    stale.mkdir(parents=True)
+    (stale / "prompt.wav").write_bytes(b"leftover")
+    previous_registered = api._REGISTERED
+    previous_queue = api._JOB_QUEUE
+    try:
+        if previous_queue is not None:
+            previous_queue.close()
+        api._REGISTERED = False
+        api._JOB_QUEUE = None
+        fake = SimpleNamespace(infer=lambda **kwargs: None)
+        api.register_studio_api(FastAPI(), fake, tmp_path / "app", host="127.0.0.1", port=7860)
+        assert not stale.exists()
+    finally:
+        if api._JOB_QUEUE is not None:
+            api._JOB_QUEUE.close()
+            api._JOB_QUEUE = None
+        api._REGISTERED = previous_registered

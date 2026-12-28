@@ -44,12 +44,14 @@ class JobQueue:
         max_pending: int = 8,
         keep_finished: int = 60,
         name: str = "indextts-job-worker",
+        on_discard: Callable[[dict], None] | None = None,
     ) -> None:
         if max_pending < 1:
             raise ValueError("max_pending must be >= 1")
         self._runner = runner
         self._max_pending = int(max_pending)
         self._keep_finished = int(keep_finished)
+        self._on_discard = on_discard
         self._jobs: "OrderedDict[str, dict]" = OrderedDict()
         self._pending: list[str] = []
         self._cv = threading.Condition(threading.RLock())
@@ -106,6 +108,7 @@ class JobQueue:
             }
 
     def cancel(self, job_id: str) -> dict:
+        payload_to_discard = None
         with self._cv:
             record = self._jobs.get(str(job_id))
             if record is None:
@@ -119,13 +122,20 @@ class JobQueue:
                     self._pending.remove(record["id"])
                 except ValueError:
                     pass
+                # A queued job never reaches the runner, so its "finally" will
+                # not run.  Hand its work directory to the cleanup callback.
+                payload_to_discard = record.get("payload")
+                record["payload"] = None
                 self._cv.notify_all()
             elif record["status"] == "running":
                 # Best effort: the next tts progress callback raises JobCancelled.
                 record["cancel_requested"] = True
                 record["stage"] = "正在取消…"
                 self._cv.notify_all()
-            return self._snapshot(record)
+            snapshot = self._snapshot(record)
+        if payload_to_discard is not None:
+            self._discard(payload_to_discard)
+        return snapshot
 
     def raw_result(self, job_id: str) -> dict | None:
         """Internal result (may include a leading-underscore file path)."""
@@ -137,6 +147,7 @@ class JobQueue:
             return dict(result) if isinstance(result, dict) else None
 
     def close(self, timeout: float = 2.0) -> None:
+        payloads_to_discard = []
         with self._cv:
             self._stopped = True
             # Anything still queued is canceled rather than left ambiguous.
@@ -145,13 +156,28 @@ class JobQueue:
                 if record is not None and record["status"] == "queued":
                     record["status"] = "canceled"
                     record["stage"] = "已取消"
+                    record["cancel_requested"] = True
                     record["finished_ts"] = time.time()
+                    payload = record.get("payload")
+                    if payload is not None:
+                        payloads_to_discard.append(payload)
+                        record["payload"] = None
             self._pending.clear()
             self._cv.notify_all()
+        for payload in payloads_to_discard:
+            self._discard(payload)
         if self._worker.is_alive():
             self._worker.join(timeout)
 
     # ------------- internals -------------
+    def _discard(self, payload: dict) -> None:
+        if self._on_discard is None:
+            return
+        try:
+            self._on_discard(payload)
+        except Exception as exc:  # cleanup must not break queue state
+            print("[Studio jobs] discard cleanup failed: " + repr(exc), flush=True)
+
     def _prune(self) -> None:
         terminal = [jid for jid, rec in self._jobs.items() if rec["status"] in TERMINAL_STATUSES]
         while len(terminal) > self._keep_finished:

@@ -20,6 +20,7 @@ from studio import history as studio_history
 from studio import output as studio_out
 from studio import paths as studio_paths
 from studio import voice as studio_voice
+from studio.runtime import inference_slot
 
 # All user data (settings, API keys, presets, generated audio) lives in one
 # configurable data directory instead of sitting next to the source files.
@@ -32,7 +33,7 @@ parser = argparse.ArgumentParser(
 )
 parser.add_argument("--verbose", action="store_true", default=False, help="Enable verbose mode")
 parser.add_argument("--port", type=int, default=7860, help="Port to run the web UI on")
-parser.add_argument("--host", type=str, default="0.0.0.0", help="Host to run the web UI on")
+parser.add_argument("--host", type=str, default="127.0.0.1", help="Host to run the web UI on (loopback only)")
 parser.add_argument("--model_dir", type=str, default="./checkpoints", help="Model checkpoints directory")
 parser.add_argument("--version", type=str, default="2.5", choices=["2", "2.5"], help="Model version to use")
 parser.add_argument("--fp16", action="store_true", default=False, help="Use FP16 for inference if available")
@@ -45,6 +46,9 @@ parser.add_argument("--gui_seg_tokens", type=int, default=120, help="GUI: Max to
 parser.add_argument("--share", action="store_true", default=False, help="Enable the sharing mode of Gradio WebUI for easier use on platforms such as Colab.")
 
 cmd_args = parser.parse_args()
+
+if cmd_args.host.strip().lower() not in ("127.0.0.1", "localhost", "::1"):
+    parser.error("IndexTTS Studio 只允许本机监听：--host 必须是 127.0.0.1、localhost 或 ::1。")
 
 # Validate optional acceleration dependencies early, so missing extras fail
 # at startup instead of halfway through inference.
@@ -684,8 +688,6 @@ def gen_single(emo_control_method,prompt, text,
         raise gr.Error("输出设置错误：" + str(exc))
     output_path = os.path.join(STUDIO_DATA_DIR, "outputs", "gradio_tmp", "_gradio_raw_" + str(time.time_ns()) + ".wav")
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    # set gradio progress
-    tts.gr_progress = progress
     do_sample, top_p, top_k, temperature, \
         length_penalty, num_beams, repetition_penalty, max_mel_tokens = args
 
@@ -733,7 +735,11 @@ def gen_single(emo_control_method,prompt, text,
         infer_kwargs["lang"] = lang_choice or "ZH"
         infer_kwargs["duration_factor"] = float(duration_factor)
     try:
-        output = tts.infer(**infer_kwargs)
+        # The model exposes progress as one shared attribute.  Set it only
+        # after acquiring the generation slot, otherwise a waiting WebUI
+        # request could overwrite a running API job's progress callback.
+        with inference_slot(tts, progress):
+            output = tts.infer(**infer_kwargs)
         if not output or not os.path.isfile(output):
             raise gr.Error("生成失败：没有产生 WAV 文件。")
         try:
@@ -1833,7 +1839,7 @@ with gr.Blocks(
 
 
 if __name__ == "__main__":
-    demo.queue(20)
+    demo.queue(status_update_rate="auto", max_size=20)
     # Start Gradio non-blocking so our REST routes can be added to the FastAPI app it just created.
     studio_app, _local_url, _share_url = demo.launch(
         server_name=cmd_args.host, server_port=cmd_args.port, share=cmd_args.share,
