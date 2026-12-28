@@ -1,11 +1,11 @@
-﻿; IndexTTS Studio installer (Inno Setup 6.7+)
+; IndexTTS Studio installer (Inno Setup 6.7+)
 ; Build:  powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1
 ; The payload is an offline, per-user install: source, bundled CPython runtime,
 ; .venv, ffmpeg and checkpoints. User data is intentionally NOT in [Files] and
 ; is left in place by the uninstaller.
 
 #define MyAppName "IndexTTS Studio"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.1.2"
 #define MyAppExeName "IndexTTS 2.5.exe"
 
 [Setup]
@@ -37,8 +37,8 @@ RestartApplications=no
 AllowNoIcons=yes
 MinVersion=10.0
 SetupLogging=yes
-VersionInfoVersion=0.1.1.0
-VersionInfoProductVersion=0.1.1
+VersionInfoVersion=0.1.2.0
+VersionInfoProductVersion=0.1.2
 VersionInfoDescription=IndexTTS Studio installer
 VersionInfoProductName=IndexTTS Studio
 
