@@ -1,0 +1,214 @@
+{
+  "schema": 1,
+  "experiment": "emotion strength A/B for 0.1.3 candidate",
+  "date": "2026-12-28",
+  "n_repeats_per_condition": 3,
+  "runs": [
+    "emotion-ab-0.1.3",
+    "emotion-ab-0.1.3-rep2",
+    "emotion-ab-0.1.3-rep3"
+  ],
+  "notes": [
+    "WavLM cosine to the per-case prompt; higher is closer",
+    "pYIN median F0 difference to prompt in semitones; closer to 0 is better",
+    "requested vector weights are before built-in bias/normalization; omitted emo_alpha uses API default 0.65",
+    "n=3 pilot; no fixed seed"
+  ],
+  "groups": {
+    "ja_happy": {
+      "ja_happy_080": {
+        "wavlm_similarity": [
+          0.787,
+          0.8406,
+          0.8768
+        ],
+        "wavlm_mean": 0.8348,
+        "wavlm_sd": 0.0369,
+        "f0_hz": [
+          200.5,
+          221.2,
+          211.2
+        ],
+        "f0_semitone_shift": [
+          13.0,
+          14.7,
+          13.9
+        ],
+        "f0_shift_mean": 13.87,
+        "f0_shift_sd": 0.69
+      },
+      "ja_happy_060": {
+        "wavlm_similarity": [
+          0.8104,
+          0.8766,
+          0.8779
+        ],
+        "wavlm_mean": 0.855,
+        "wavlm_sd": 0.0315,
+        "f0_hz": [
+          133.8,
+          213.0,
+          161.0
+        ],
+        "f0_semitone_shift": [
+          6.0,
+          14.05,
+          9.2
+        ],
+        "f0_shift_mean": 9.75,
+        "f0_shift_sd": 3.31
+      },
+      "ja_happy_045": {
+        "wavlm_similarity": [
+          0.891,
+          0.8622,
+          0.8957
+        ],
+        "wavlm_mean": 0.883,
+        "wavlm_sd": 0.0148,
+        "f0_hz": [
+          161.8,
+          124.8,
+          162.8
+        ],
+        "f0_semitone_shift": [
+          9.28,
+          4.8,
+          9.4
+        ],
+        "f0_shift_mean": 7.83,
+        "f0_shift_sd": 2.14
+      }
+    },
+    "es_mel": {
+      "es_mel_080": {
+        "wavlm_similarity": [
+          0.8026,
+          0.8854,
+          0.7963
+        ],
+        "wavlm_mean": 0.8281,
+        "wavlm_sd": 0.0406,
+        "f0_hz": [
+          260.0,
+          258.5,
+          244.0
+        ],
+        "f0_semitone_shift": [
+          -7.3,
+          -7.4,
+          -8.4
+        ],
+        "f0_shift_mean": -7.7,
+        "f0_shift_sd": 0.5
+      },
+      "es_mel_060": {
+        "wavlm_similarity": [
+          0.8992,
+          0.8402,
+          0.8066
+        ],
+        "wavlm_mean": 0.8487,
+        "wavlm_sd": 0.0383,
+        "f0_hz": [
+          280.3,
+          327.6,
+          285.2
+        ],
+        "f0_semitone_shift": [
+          -6.0,
+          -3.3,
+          -5.7
+        ],
+        "f0_shift_mean": -5.0,
+        "f0_shift_sd": 1.21
+      },
+      "es_mel_045": {
+        "wavlm_similarity": [
+          0.8241,
+          0.876,
+          0.8319
+        ],
+        "wavlm_mean": 0.844,
+        "wavlm_sd": 0.0229,
+        "f0_hz": [
+          304.8,
+          316.4,
+          398.7
+        ],
+        "f0_semitone_shift": [
+          -4.55,
+          -3.9,
+          0.1
+        ],
+        "f0_shift_mean": -2.78,
+        "f0_shift_sd": 2.06
+      }
+    },
+    "zh_sadref": {
+      "zh_sadref_080": {
+        "wavlm_similarity": [
+          0.8113,
+          0.8441,
+          0.8602
+        ],
+        "wavlm_mean": 0.8385,
+        "wavlm_sd": 0.0203,
+        "f0_hz": [
+          229.0,
+          223.7,
+          242.6
+        ],
+        "f0_semitone_shift": [
+          -9.5,
+          -9.9,
+          -8.5
+        ],
+        "f0_shift_mean": -9.3,
+        "f0_shift_sd": 0.59
+      },
+      "zh_sadref_065": {
+        "wavlm_similarity": [
+          0.8581,
+          0.815,
+          0.8295
+        ],
+        "wavlm_mean": 0.8342,
+        "wavlm_sd": 0.0179,
+        "f0_hz": [
+          235.0,
+          246.8,
+          223.7
+        ],
+        "f0_semitone_shift": [
+          -9.05,
+          -8.2,
+          -9.9
+        ],
+        "f0_shift_mean": -9.05,
+        "f0_shift_sd": 0.69
+      },
+      "zh_sadref_050": {
+        "wavlm_similarity": [
+          0.7766,
+          0.7714,
+          0.8523
+        ],
+        "wavlm_mean": 0.8001,
+        "wavlm_sd": 0.037,
+        "f0_hz": [
+          260.0,
+          306.2,
+          333.3
+        ],
+        "f0_semitone_shift": [
+          -7.3,
+          -4.47,
+          -3.0
+        ],
+        "f0_shift_mean": -4.92,
+        "f0_shift_sd": 1.78
+      }
+    }
+  }
+}
