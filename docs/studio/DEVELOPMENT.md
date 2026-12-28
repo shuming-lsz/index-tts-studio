@@ -300,4 +300,4 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 采纳：默认 `emo_alpha=0.65` 不改，不做全局硬上限；向量易漂移时把权重降到约 0.45–0.60 再听；跨性别/跨音域时尽量选同性别或音域相近的情感参考。UI 五语种提示/API 文档/使用说明同步补这条。024 的跨音域 F0 牵引是已知局限，模型层锚定留待后续。
 - 版本：`studio.__version__`、`version_info.txt`、`installer.iss`、`build_installer.ps1` 和版本断言到 0.1.3；`IndexTTS 2.5.exe` 重新构建/签名，FileVersion=ProductVersion=0.1.3。
 - 暂存包：以 0.1.2 便携包为底座，覆盖 `0bb7658` 之后源码并补 `.venv` 的 `zhconv`。env_check 通过；20 个模型文件 SHA256 通过；73 passed, 2 skipped；start-portable health ok、UI/文档新提示出现、同步 TTS 4.87s WAV；真实模型 E2E 2 passed in 40.27s（同步 3.510s、异步 1.676s）。
-- 便携包文件 `dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip` 的最终大小与 SHA-256 见 `dist\SHA256SUMS.txt`；旧的 0.1.2 ZIP 作废。
+- 最终 ZIP：`dist\IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip`，**10,279,922,739 字节**，SHA-256 `50994934b7519c56c3ecda816a8ccfecb2ba188cca45a9c97c1d8d32449ca932`，`7z t` Everything is Ok（34,678 文件 / 4,419 目录）。全量解压到带空格新路径 `D:\IndexTTS Portable Test 0.1.3` 后包内 SHA256SUMS 34,676 条 0 missing / 0 mismatch，env_check 通过，pytest 73 passed / 2 skipped（19.87s），start-portable 重定位 home 成功并 health ok，TTS HTTP 200 返回 5.66s WAV。旧 0.1.2 ZIP 已删除。
