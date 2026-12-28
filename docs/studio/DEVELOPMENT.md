@@ -262,7 +262,7 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - `tests/studio/test_launcher.py`：`find_root` 测试不再依赖本机未入库的 `.venv`，改为在临时目录构造迷你 checkout，使干净 CI 检出也能通过。
 - 源码态结果：**65 passed, 2 skipped**；干净 git worktree（不含 `.venv`、`runtime/`、`checkpoints/`）同样 **65 passed, 2 skipped**。
 - GitHub Actions 已实际通过：Studio CI / Studio Windows CPU tests 运行 [52237221769](https://github.com/shuming-lsz/index-tts-studio/actions/runs/52237221769)（提交 `6cb6d40`）成功，runner 日志为 **65 passed, 2 skipped, 4 warnings in 32.48s**。首次运行 52237094710 因 setup-python 找不到 Windows 的 3.11.13 而失败，已改为 3.11.9。
-- **`dist\IndexTTS-Studio-0.1.1-Portable-Windows-x64.zip` 还没有重打，仍不包含这次限流修复与 CI 文件。**
+- 旧 0.1.1 ZIP 未包含这次限流修复与 CI 文件；已由下节 0.1.2 重打并替代，旧 ZIP 已删除。
 
 ## 2026-12-28 0.1.2 便携包重打
 
@@ -270,3 +270,4 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 底包：解压 0.1.1 Portable 的完整 runtime、模型与 slim `.venv`；目录改为 `IndexTTS-Studio-0.1.2-Portable`；覆盖当前 `studio` 源码（含 0.1.2 版本提交 `f4831ed`、限流修复、CI、`README-FIRST.txt` 与文档）；不重新下载或改动模型。
 - 暂存目录验证：`env_check.py` 通过；20 个模型文件 SHA-256 通过；`pytest tests\studio -q` = 65 passed, 2 skipped（24.13s）；`start-portable.cmd` 从暂存目录启动后 health ok（cuda:0、low_vram=true），同步 TTS HTTP 200，5.216 秒 WAV，约 6.3 秒；`scripts\test_real_model.cmd` = 2 passed in 42.54s（同步 3.506s 音频、异步 1.556s 音频）。
 - 交付：`dist\IndexTTS-Studio-0.1.2-Portable-Windows-x64.zip`；ZIP 大小与 SHA-256 见 `dist\SHA256SUMS.txt`。旧的 0.1.1 ZIP 已作废并删除，其记录保留在上面历史节。
+- 最终 ZIP 实测：10,279,642,774 字节（9.574 GiB）；SHA-256 `afb2f5fd5744e4aa13579f7f8b217aafd405e10d92ccd37d0f891c18663abe7a`；`7z t` = Everything is Ok（34,644 文件 / 4,410 目录）；全量解压到带空格新路径 `D:\IndexTTS Portable Test 0.1.2` 后，包内 SHA256SUMS 34642 条 checked，0 missing，0 mismatch；`env_check.py` 通过；`pytest tests\studio -q` = 65 passed, 2 skipped（16.32s）；`start-portable.cmd` 把 `.venv/pyvenv.cfg` 的 home 改到解压路径且 health ok；同步 TTS HTTP 200、4.423 秒 WAV（6.52s）；`scripts\test_real_model.cmd` = 2 passed in 43.00s（同步 3.425s、异步 1.509s）。验证后已删除 staging 与测试解压目录。
