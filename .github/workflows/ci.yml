@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Upstream lightweight tests are for main. Studio PRs use studio-ci.yml.
   pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
