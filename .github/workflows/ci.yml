@@ -33,4 +33,5 @@ jobs:
           enable-cache: true
 
       - name: Run tests (no GPU)
-        run: uv run --extra test pytest -m "not gpu" -v
+        # Studio needs FastAPI and is tested by studio-ci.yml with its own dependencies.
+        run: uv run --extra test pytest --ignore=tests/studio -m "not gpu" -v
