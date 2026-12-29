@@ -67,6 +67,24 @@ p{margin:0;color:#605e76;font-size:13px;line-height:1.7}
 </main></body></html>'''
 
 
+SPLASH_DARK_CSS = r'''<style>
+html[data-theme="dark"] body{background:#151320;color:#f2edf9}
+html[data-theme="dark"] main{background:#201d2d;border-color:#6a6380;box-shadow:0 8px 26px #0006}
+html[data-theme="dark"] p,html[data-theme="dark"] #elapsed{color:#c3bbd5}
+html[data-theme="dark"] .track{background:#2b263c}
+html[data-theme="dark"] .track::before{background:#9b82f0}
+</style>'''
+
+
+def _splash_html(theme: str) -> str:
+    if theme != "dark":
+        return SPLASH_HTML
+    return SPLASH_HTML.replace(
+        '<html lang="zh-CN">',
+        '<html lang="zh-CN" data-theme="dark">',
+    ).replace('</style></head>', '</style>' + SPLASH_DARK_CSS + '</head>')
+
+
 def _same_dir(left: Path, right: Path) -> bool:
     try:
         return os.path.samefile(left, right)
@@ -84,6 +102,27 @@ def studio_data_dir(root: Path) -> Path:
             candidate = base / candidate
         return candidate.resolve()
     return base / "data"
+
+
+def _read_ui_theme(root: Path) -> str:
+    """Match the splash to the theme the WebUI last reported (data/ui-theme.txt)."""
+    try:
+        value = (studio_data_dir(root) / "ui-theme.txt").read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return "light"
+    if value == "dark":
+        return "dark"
+    if value == "system":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                apps_use_light, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "light" if int(apps_use_light) else "dark"
+        except Exception:
+            return "light"
+    return "light"
 
 
 def _log_dir(root: Path | None) -> Path:
@@ -501,9 +540,11 @@ def main() -> None:
             except Exception:
                 pass
 
+    splash_theme = _read_ui_theme(root)
+    splash_bg = "#151320" if splash_theme == "dark" else "#f5f5fa"
     window = webview.create_window(
-        APP_NAME, html=SPLASH_HTML, width=1280, height=840, min_size=(760, 560),
-        background_color="#f5f5fa", text_select=True, zoomable=True,
+        APP_NAME, html=_splash_html(splash_theme), width=1280, height=840, min_size=(760, 560),
+        background_color=splash_bg, text_select=True, zoomable=True,
     )
     data_dir = studio_data_dir(root)
     webview_data = data_dir / "webview2"

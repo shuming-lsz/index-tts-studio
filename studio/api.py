@@ -22,11 +22,14 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from . import audio_post as studio_audio_post
+from . import folder_picker as studio_folder_picker
 from . import history as studio_history
 from . import output as studio_output
+from . import subtitles as studio_subtitles
 from . import voice as studio_voice
 from .paths import data_root
-from .runtime import GENERATION_LOCK, inference_slot
+from .runtime import GENERATION_LOCK, apply_seed, inference_slot
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -314,25 +317,39 @@ def _is_local_request(request: Request) -> bool:
 _UNSAFE_ADMIN_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+def _is_cross_site_request(request: Request) -> bool:
+    """True when a browser says this request comes from another site."""
+    site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if site and site not in ("same-origin", "none"):
+        return True
+    origin = request.headers.get("origin", "").strip()
+    if origin:
+        parsed = urlsplit(origin)
+        host = (request.headers.get("host", "") or "").strip().lower()
+        if (parsed.scheme.lower() != request.url.scheme.lower()
+                or parsed.netloc.lower() != host):
+            return True
+    return False
+
+
+def _reject_cross_site(request: Request) -> None:
+    """Block cross-site browser writes to the TTS/job endpoints.
+
+    A malicious page can submit a form to 127.0.0.1:7860 even when the API
+    needs no key.  Curl/native clients send neither Origin nor Sec-Fetch-Site
+    and stay allowed (a remote website cannot forge that)."""
+    if _is_cross_site_request(request):
+        raise HTTPException(status_code=403, detail="拒绝跨站请求。")
+
+
 def _require_admin(request: Request) -> None:
     if not _is_local_request(request):
         raise HTTPException(status_code=403, detail="API Key 管理只允许在本机 127.0.0.1 打开管理台时操作。")
     # A malicious page opened in the user's browser can send a simple form POST
     # to localhost; the socket source is still 127.0.0.1.  Reject cross-site
-    # browser writes by checking the browser-supplied origin headers.  Native
-    # local clients (curl, tests) do not send Origin/Sec-Fetch-Site and remain
-    # allowed because a remote website cannot make such a request.
-    if request.method.upper() in _UNSAFE_ADMIN_METHODS:
-        site = request.headers.get("sec-fetch-site", "").strip().lower()
-        if site and site not in ("same-origin", "none"):
-            raise HTTPException(status_code=403, detail="拒绝跨站管理请求。")
-        origin = request.headers.get("origin", "").strip()
-        if origin:
-            parsed = urlsplit(origin)
-            host = (request.headers.get("host", "") or "").strip().lower()
-            if (parsed.scheme.lower() != request.url.scheme.lower()
-                    or parsed.netloc.lower() != host):
-                raise HTTPException(status_code=403, detail="拒绝跨站管理请求。")
+    # browser writes by checking the browser-supplied origin headers.
+    if request.method.upper() in _UNSAFE_ADMIN_METHODS and _is_cross_site_request(request):
+        raise HTTPException(status_code=403, detail="拒绝跨站管理请求。")
 
 def _parse_vector(raw: Optional[str]) -> Optional[list[float]]:
     if raw is None or not raw.strip():
@@ -558,6 +575,8 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 <tr><td>emo_alpha</td><td>0–1，默认 0.65</td><td>情感强度，向量模式下也缩放向量强度。建议从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。</td></tr>
 <tr><td>duration_factor</td><td>0.5–2.0，默认 1.0</td><td>时长系数，越大语速越慢。</td></tr>
 <tr><td>可选生成参数</td><td>top_p=0.8, top_k=30, temperature=0.8, num_beams=3, repetition_penalty=10.0, max_mel_tokens=1500, max_text_tokens_per_segment=120, do_sample=true, length_penalty=0</td><td>一般用默认值即可。</td></tr>
+<tr><td>seed</td><td>0–4294967295，可选，默认留空</td><td>随机种子。留空 = 每次随机（原行为）；指定后相同的种子+输入+参数/模型/软件栈可复现同一采样，跨显卡/跨版本不保证逐位一致。</td></tr>
+<tr><td>normalize_loudness / trim_silence</td><td>false / false</td><td>可选后期（默认关）：峰值归一化到 −1 dBFS；按 −45 dBFS 阈值裁剪首尾静音并保留 80ms 余量。</td></tr>
 </table>
 
 <p class="note">音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；强情感参考或高 emo_alpha 也可能让音色偏离。建议先从 0.65 或中等强度开始试听；跨性别/跨音域时尽量选用同性别或音域相近的情感参考音频，因为即使 0.65 也可能拉偏音高。</p>
@@ -608,7 +627,12 @@ X-API-Key: &lt;你的 Key&gt;</pre>
 curl.exe "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx"
 curl.exe -o job.wav "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/audio"
 curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/cancel"</pre>
-<p>任务状态：queued → running → succeeded / failed / canceled。队列最多同时保留 8 个排队+运行任务（可调），满了返回 429。任务状态只在内存中，服务重启后旧任务号失效；已生成的文件仍在 data/outputs。也可以用命令行批量：<code>.venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav</code>。</p>
+<p>任务状态：queued → running → succeeded / failed / canceled。队列最多同时保留 8 个排队+运行任务（可调），满了返回 429。已结束的任务（最近 60 条）持久化在 data/jobs-state.json，重启后仍可查询并取回音频；重启前仍在排队/运行的任务不会自动恢复，已生成的文件仍在 data/outputs。也可以用命令行批量：<code>.venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav</code>。</p>
+<h2>字幕（Whisper）</h2>
+<div class="card"><code>POST /api/v1/subtitles</code><p>表单：<code>audio_path</code>（本机音频）或上传 <code>audio</code>；可选 <code>lang</code>（ZH / EN / JA / AR / ES）。用本机 Whisper small（CPU）识别，返回 JSON：<code>srt</code>、<code>saved_to</code>、<code>segments</code>、<code>language</code>。传 audio_path 时会在同目录另存同名 .srt。</p></div>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/subtitles" -F "audio_path=D:\AI工具\index-tts\output.wav" -F "lang=ZH"
+# 或上传： curl.exe -X POST "http://127.0.0.1:7860/api/v1/subtitles" -F "audio=@output.wav" -F "lang=ZH"</pre>
+<p>识别文字是语音识别结果，可能与原台词有出入；首次使用需要加载约 480MB 的 Whisper small 模型（已在本机缓存时无需联网）。字幕接口与生成接口共享每分钟 60 次限流。</p>
 <h2>限制与安全</h2>
 <ul>
 <li>单次 text 最长 4000 字符（超了 413）；单个上传音频最长 50 MB，参考音频最多 8 个、上传总量最多 100 MB。</li>
@@ -681,7 +705,6 @@ audio{width:100%;margin-top:12px;display:none}
 @media(max-width:780px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:36px}body{padding:22px 14px 50px}}
 </style></head>
 <body><main>
-<nav class="top"><a href="/">← 返回声音工作室</a><a href="/api/v1/docs">API 文档 →</a></nav>
 <div class="eyebrow">INDEX TTS STUDIO · API CONTROL PANEL</div>
 <h1>API 管理台</h1>
 <p class="lead">查看接口状态、调用统计，并且可以直接在线试一条语音。</p>
@@ -714,14 +737,20 @@ audio{width:100%;margin-top:12px;display:none}
 </section>
 <section class="panel">
   <h2>输出设置</h2>
+  <div class="field" style="margin-top:12px">
+    <label for="defOutDir">默认输出文件夹（绝对路径）</label>
+    <div style="display:flex;gap:10px;align-items:center">
+      <input id="defOutDir" placeholder="D:\AI工具\index-tts\data\outputs" autocomplete="off" style="flex:1;min-width:0">
+      <button type="button" id="pickOutDirBtn" style="white-space:nowrap">📁 更改</button>
+    </div>
+  </div>
   <div class="row" style="margin-top:12px;align-items:flex-end">
-    <div class="field" style="flex:2"><label for="defOutDir">默认输出文件夹</label><input id="defOutDir" placeholder="例如 outputs 或 D:/我的声音"></div>
     <div class="field"><label for="defOutFmt">默认输出格式</label><select id="defOutFmt"><option value="wav">WAV · 无损</option><option value="mp3">MP3 · 192 kbps</option><option value="flac">FLAC · 无损压缩</option></select></div>
     <button type="button" class="primary" id="saveOutBtn">保存默认输出设置</button>
   </div>
   <div id="outMsg"></div>
   <p class="note" id="outInfo">正在读取输出设置…</p>
-  <p class="note">网页 UI 和 API 调用共用这个默认文件夹与默认格式；单次调用可传 <code>output_dir</code> / <code>output_format</code> 临时覆盖，不会改默认。支持 WAV / MP3 / FLAC。</p>
+  <p class="note">点「📁 更改」后选文件夹，再点「保存默认输出设置」才会生效。网页 UI 和 API 调用共用这个默认文件夹与默认格式；单次调用可传 <code>output_dir</code> / <code>output_format</code> 临时覆盖，不会改默认。支持 WAV / MP3 / FLAC。</p>
 </section>
 <section class="panel">
   <h2>接口入口</h2>
@@ -885,11 +914,22 @@ async function loadOutputSettings(){
     var r=await fetch("/api/v1/admin/output-settings",{cache:"no-store"});
     if(!r.ok){$("outInfo").textContent="读取输出设置失败：HTTP "+r.status;return;}
     var d=await r.json();
-    $("defOutDir").value=d.default_output_dir||"outputs";
+    $("defOutDir").value=d.resolved_default_output_dir||d.default_output_dir||"";
     $("defOutFmt").value=d.default_output_format||"wav";
     $("outInfo").textContent="实际保存到："+(d.resolved_default_output_dir||"—")+" · 支持："+((d.formats||[]).join(" / "))+" · ffmpeg："+(d.ffmpeg_available?"可用":"未找到");
   }catch(e){$("outInfo").textContent="读取输出设置失败。";}
 }
+$("pickOutDirBtn").addEventListener("click",async function(){
+  this.disabled=true;
+  try{
+    var fd=new FormData(); fd.append("initial",$("defOutDir").value.trim());
+    var r=await fetch("/api/v1/admin/pick-folder",{method:"POST",body:fd});
+    var txt=await r.text(); var d=null; try{d=JSON.parse(txt);}catch(e){}
+    if(!r.ok){$("outMsg").textContent="打开文件夹选择窗口失败："+((d&&d.detail)?d.detail:("HTTP "+r.status)); $("outMsg").style.color="var(--bad)"; return;}
+    if(d.path){$("defOutDir").value=d.path; $("outMsg").textContent="已选择文件夹，点「保存默认输出设置」生效。"; $("outMsg").style.color="var(--muted)";}
+  }catch(e){$("outMsg").textContent="打开文件夹选择窗口失败："+e; $("outMsg").style.color="var(--bad)";}
+  finally{this.disabled=false;}
+});
 $("saveOutBtn").addEventListener("click",async function(){
   this.disabled=true; $("outMsg").textContent="正在保存…"; $("outMsg").style.color="var(--muted)";
   try{
@@ -1101,6 +1141,21 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         return {"ok": True, "require_key": bool(data["require_key"]), "auth_required": _auth_required()}
 
 
+    @app.post("/api/v1/ui-theme")
+    def set_ui_theme(request: Request, theme: str = Form(...)) -> dict:
+        _reject_cross_site(request)
+        value = (theme or "").strip().lower()
+        if value not in ("light", "dark", "system"):
+            raise HTTPException(status_code=422, detail="theme 必须是 light / dark / system。")
+        try:
+            path = studio_data / "ui-theme.txt"
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(value, encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="保存主题偏好失败：" + str(exc)[:200])
+        return {"ok": True, "theme": value}
+
     @app.get("/api/v1/admin/output-settings")
     def get_output_settings(request: Request) -> dict:
         _require_admin(request)
@@ -1118,6 +1173,15 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         result = studio_output.describe_settings(studio_data)
         result["ok"] = True
         return result
+
+    @app.post("/api/v1/admin/pick-folder")
+    def admin_pick_folder(request: Request, initial: str = Form("")) -> dict:
+        _require_admin(request)
+        try:
+            chosen = studio_folder_picker.pick_folder((initial or "").strip() or None)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="无法打开文件夹选择窗口：" + str(exc)[:300])
+        return {"ok": True, "path": chosen or ""}
 
     @app.post("/api/v1/tts", summary="用参考音色合成语音（返回 WAV/MP3/FLAC）")
     def synthesize(
@@ -1144,7 +1208,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         repetition_penalty: float = Form(10.0, ge=0.1, le=20.0),
         max_mel_tokens: int = Form(1500, ge=50, le=max_mel_tokens_limit),
         do_sample: bool = Form(True),
+        seed: Optional[int] = Form(None, ge=0, le=4294967295, description="随机种子；留空每次随机，相同种子+相同输入可复现"),
+        normalize_loudness: bool = Form(False, description="可选后期：峰值归一化到 -1 dBFS"),
+        trim_silence: bool = Form(False, description="可选后期：裁剪首尾静音（保留 80ms 余量）"),
     ) -> Response:
+        _reject_cross_site(request)
         _check_key(request)
         _enforce_rate_limit(request)
         _check_path_policy(loopback_only, prompt_audio_path, emo_audio_path, output_dir)
@@ -1247,6 +1315,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 # attribute; don't write tts.gr_progress outside this block.
                 with inference_slot(tts, None):
                     try:
+                        apply_seed(seed)
                         tts.infer(
                             spk_audio_prompt=str(prompt_path),
                             text=text,
@@ -1274,6 +1343,12 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                         print("[Studio API] inference failed: " + repr(exc), flush=True)
                         raise HTTPException(status_code=500, detail="IndexTTS inference failed: " + str(exc)[:500])
 
+                if normalize_loudness or trim_silence:
+                    try:
+                        studio_audio_post.postprocess_wav(
+                            output_path, normalize=bool(normalize_loudness), trim_silence=bool(trim_silence))
+                    except Exception as exc:
+                        raise HTTPException(status_code=500, detail="音频后期处理失败: " + str(exc)[:300])
                 if not output_path.is_file() or output_path.stat().st_size < 100:
                     raise HTTPException(status_code=500, detail="IndexTTS did not produce an output WAV.")
                 try:
@@ -1350,6 +1425,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         try:
             progress(0.01, "等待 GPU")
             with inference_slot(tts, progress):
+                apply_seed(payload.get("seed"))
                 tts.infer(
                     spk_audio_prompt=str(payload["prompt_path"]),
                     text=str(payload["text"]),
@@ -1373,6 +1449,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                     repetition_penalty=float(payload["repetition_penalty"]),
                     max_mel_tokens=int(payload["max_mel_tokens"]),
                 )
+            if payload.get("normalize_loudness") or payload.get("trim_silence"):
+                studio_audio_post.postprocess_wav(
+                    wav_path, normalize=bool(payload.get("normalize_loudness")),
+                    trim_silence=bool(payload.get("trim_silence")))
             if not wav_path.is_file() or wav_path.stat().st_size < 100:
                 raise RuntimeError("IndexTTS did not produce an output WAV.")
             progress(0.95, "导出音频")
@@ -1419,6 +1499,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         pass
     _JOB_QUEUE = JobQueue(
         _run_tts_job, max_pending=MAX_PENDING_JOBS, on_discard=_discard_job_workdir,
+        state_path=studio_data / "jobs-state.json",
     )
 
     @app.post("/api/v1/jobs", summary="提交异步语音合成任务")
@@ -1446,7 +1527,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         repetition_penalty: float = Form(10.0, ge=0.1, le=20.0),
         max_mel_tokens: int = Form(1500, ge=50, le=max_mel_tokens_limit),
         do_sample: bool = Form(True),
+        seed: Optional[int] = Form(None, ge=0, le=4294967295, description="随机种子；留空每次随机，相同种子+相同输入可复现"),
+        normalize_loudness: bool = Form(False, description="可选后期：峰值归一化到 -1 dBFS"),
+        trim_silence: bool = Form(False, description="可选后期：裁剪首尾静音（保留 80ms 余量）"),
     ) -> JSONResponse:
+        _reject_cross_site(request)
         _check_key(request)
         _enforce_rate_limit(request)
         _check_path_policy(loopback_only, prompt_audio_path, emo_audio_path, output_dir)
@@ -1528,6 +1613,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 "emo_vector": (list(vec) if mode == "vector" and vec is not None else None),
                 "emo_alpha": float(emo_alpha), "duration_factor": float(duration_factor),
                 "max_text_tokens_per_segment": int(max_text_tokens_per_segment),
+                "seed": (int(seed) if seed is not None else None),
+                "normalize_loudness": bool(normalize_loudness), "trim_silence": bool(trim_silence),
                 "do_sample": bool(do_sample), "top_p": float(top_p), "top_k": int(top_k),
                 "temperature": float(temperature), "length_penalty": float(length_penalty),
                 "num_beams": int(num_beams), "repetition_penalty": float(repetition_penalty),
@@ -1567,6 +1654,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
 
     @app.post("/api/v1/jobs/{job_id}/cancel", summary="取消排队/运行中的任务")
     def cancel_job(job_id: str, request: Request) -> dict:
+        _reject_cross_site(request)
         _check_key(request)
         try:
             return _JOB_QUEUE.cancel(job_id)
@@ -1598,5 +1686,46 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         if raw.get("elapsed_seconds") is not None:
             headers["X-Indextts-Elapsed"] = str(raw["elapsed_seconds"])
         return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+
+    @app.post("/api/v1/subtitles", summary="用本机 Whisper 为音频生成 SRT 字幕")
+    def create_subtitles(
+        request: Request,
+        audio_path: Optional[str] = Form(None),
+        audio: Optional[UploadFile] = File(None),
+        lang: Optional[str] = Form(None),
+    ) -> dict:
+        _reject_cross_site(request)
+        _check_key(request)
+        _enforce_rate_limit(request)
+        if (not audio_path or not audio_path.strip()) and audio is None:
+            raise HTTPException(status_code=422, detail="请提供 audio_path（本机音频）或上传 audio 文件。")
+        norm_lang = (lang or "").strip().upper() or None
+        if norm_lang is not None and norm_lang not in LANG_CODES:
+            raise HTTPException(status_code=422, detail="lang 必须是 ZH / EN / JA / AR / ES 之一。")
+        _check_path_policy(loopback_only, audio_path, None, None)
+        with tempfile.TemporaryDirectory(prefix="srt_", dir=str(tmp_root)) as td:
+            if audio is not None:
+                src = _save_upload(audio, Path(td), "audio")
+            else:
+                src = _resolve_file(audio_path, "audio_path", root)
+            try:
+                result = studio_subtitles.generate_srt(src, language=norm_lang)
+            except Exception as exc:
+                print("[Studio API] subtitle failed: " + repr(exc), flush=True)
+                raise HTTPException(status_code=500, detail="Whisper 字幕生成失败: " + str(exc)[:300])
+            srt = (result.get("srt") or "").strip()
+            saved_to = None
+            if audio is None and srt:
+                target = src.with_suffix(".srt")
+                try:
+                    target.write_text(srt + "\n", encoding="utf-8")
+                    saved_to = str(target)
+                except OSError as exc:
+                    print("[Studio API] could not save srt: " + repr(exc), flush=True)
+            return {
+                "ok": True, "srt": srt, "saved_to": saved_to,
+                "segments": result.get("segments") or [],
+                "language": result.get("language", ""),
+            }
 
     print("[Studio API] REST API ready at http://" + host + ":" + str(port) + "/api/v1/tts", flush=True)

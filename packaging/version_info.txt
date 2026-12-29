@@ -16,12 +16,12 @@ VSVersionInfo(
         '080404b0',
         [StringStruct('CompanyName', '圆环科技部'),
          StringStruct('FileDescription', 'IndexTTS 2.5 本地声音工作室'),
-         StringStruct('FileVersion', '0.1.3'),
+         StringStruct('FileVersion', '0.1.4'),
          StringStruct('InternalName', 'IndexTTS'),
          StringStruct('LegalCopyright', 'Copyright (c) 2026 圆环科技部'),
          StringStruct('OriginalFilename', 'IndexTTS 2.5.exe'),
          StringStruct('ProductName', 'IndexTTS Studio'),
-         StringStruct('ProductVersion', '0.1.3'),
+         StringStruct('ProductVersion', '0.1.4'),
          StringStruct('Comments', 'IndexTTS 2.5 本地声音工作室 · 圆环科技部')])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

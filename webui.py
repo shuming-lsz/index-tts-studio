@@ -20,7 +20,10 @@ from studio import history as studio_history
 from studio import output as studio_out
 from studio import paths as studio_paths
 from studio import voice as studio_voice
-from studio.runtime import inference_slot
+from studio import audio_post as studio_audio_post
+from studio import subtitles as studio_subtitles
+from studio import folder_picker as studio_folder_picker
+from studio.runtime import apply_seed, inference_slot
 
 # All user data (settings, API keys, presets, generated audio) lives in one
 # configurable data directory instead of sitting next to the source files.
@@ -235,6 +238,21 @@ def get_example_cases(include_experimental = False):
 
     # exclude emotion control mode 3 (emotion from text description)
     return [x for x in example_cases if x[1] != EMO_CHOICES_ALL[3]]
+
+
+def example_choice_items(include_experimental=False):
+    """Dropdown choices for the quick-example picker: (label, index into example_cases)."""
+    items = []
+    for idx, case in enumerate(example_cases):
+        if not include_experimental and case[1] == EMO_CHOICES_ALL[3]:
+            continue
+        text = str(case[2] or "").replace("\n", " ").strip()
+        if len(text) > 28:
+            text = text[:28] + "…"
+        lang = str(case[14]) if IS_V25 and len(case) > 14 else ""
+        label = f"{idx + 1:02d} · {lang} · {text}" if lang else f"{idx + 1:02d} · {text}"
+        items.append((label, str(idx)))
+    return items
 
 def format_glossary_markdown():
     """将词汇表转换为Markdown表格格式"""
@@ -681,6 +699,9 @@ def gen_single(emo_control_method,prompt, text,
                duration_factor=1.0,
                output_format="wav",
                custom_output_dir="",
+               seed=-1,
+               normalize_loudness=False,
+               trim_silence=False,
                 *args, progress=gr.Progress()):
     try:
         final_output_path = studio_out.make_output_path(STUDIO_DATA_DIR, custom_output_dir, output_format)
@@ -690,6 +711,11 @@ def gen_single(emo_control_method,prompt, text,
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     do_sample, top_p, top_k, temperature, \
         length_penalty, num_beams, repetition_penalty, max_mel_tokens = args
+    seed_value = None
+    try:
+        seed_value = int(seed) if seed is not None and int(seed) >= 0 else None
+    except (TypeError, ValueError):
+        seed_value = None
 
     kwargs = {
         "do_sample": bool(do_sample),
@@ -739,9 +765,16 @@ def gen_single(emo_control_method,prompt, text,
         # after acquiring the generation slot, otherwise a waiting WebUI
         # request could overwrite a running API job's progress callback.
         with inference_slot(tts, progress):
+            apply_seed(seed_value)
             output = tts.infer(**infer_kwargs)
         if not output or not os.path.isfile(output):
             raise gr.Error("生成失败：没有产生 WAV 文件。")
+        if normalize_loudness or trim_silence:
+            try:
+                studio_audio_post.postprocess_wav(
+                    output, normalize=bool(normalize_loudness), trim_silence=bool(trim_silence))
+            except Exception as exc:
+                raise gr.Error("音频后期处理失败：" + str(exc))
         try:
             studio_out.export_audio(output, final_output_path, output_format)
         except Exception as exc:
@@ -764,6 +797,128 @@ def gen_single(emo_control_method,prompt, text,
         print("[Studio] history write failed: " + repr(exc), flush=True)
     return gr.update(value=preview_path, visible=True), gr.update(value=str(final_output_path))
 
+def gen_batch(batch_text, emo_control_method, prompt, _single_text,
+              lang_choice, emo_ref_path, emo_weight,
+              vec1, vec2, vec3, vec4, vec5, vec6, vec7, vec8,
+              emo_text, emo_random,
+              max_text_tokens_per_segment, duration_factor,
+              output_format, custom_output_dir, seed,
+              normalize_loudness, trim_silence,
+              *args, progress=gr.Progress()):
+    """Synthesize one line per row, reusing the current generation settings."""
+    lines = [line.strip() for line in str(batch_text or "").splitlines() if line.strip()]
+    if not lines:
+        gr.Warning("请先在「批量文本」里输入至少一行台词。")
+        return gr.update(value="")
+    if not prompt:
+        gr.Warning("请先上传或录制参考音色。")
+        return gr.update(value="")
+    rows = []
+    for index, line in enumerate(lines, 1):
+        try:
+            progress((index - 1) / len(lines), desc="批量生成 " + str(index) + "/" + str(len(lines)))
+            result = gen_single(
+                emo_control_method, prompt, line, lang_choice,
+                emo_ref_path, emo_weight,
+                vec1, vec2, vec3, vec4, vec5, vec6, vec7, vec8,
+                emo_text, emo_random,
+                max_text_tokens_per_segment, duration_factor,
+                output_format, custom_output_dir, seed,
+                normalize_loudness, trim_silence,
+                *args, progress=progress,
+            )
+            path_update = result[1] if isinstance(result, (tuple, list)) and len(result) > 1 else None
+            saved = path_update.get("value") if isinstance(path_update, dict) else str(path_update or "")
+            rows.append("[" + str(index) + "/" + str(len(lines)) + "] 完成  " + str(saved))
+        except Exception as exc:
+            rows.append("[" + str(index) + "/" + str(len(lines)) + "] 失败  " + str(exc)[:200])
+    progress(1.0, desc="批量生成完成")
+    return gr.update(value="\n".join(rows))
+
+
+def make_subtitle(audio_path, lang_choice):
+    """Build an SRT for the current generation result with Whisper (CPU)."""
+    path = os.path.abspath(str(audio_path or "").strip()) if str(audio_path or "").strip() else ""
+    if not path or not os.path.isfile(path):
+        gr.Warning("请先生成语音，再导出字幕。")
+        return gr.update(value="未找到当前生成结果。"), gr.update(value="")
+    try:
+        result = studio_subtitles.generate_srt(path, language=lang_choice or None)
+    except Exception as exc:
+        print("[Studio] subtitle failed: " + repr(exc), flush=True)
+        return gr.update(value="字幕生成失败：" + str(exc)[:300]), gr.update(value="")
+    srt = (result.get("srt") or "").strip()
+    if not srt:
+        return gr.update(value="Whisper 没有识别出文本，无法生成字幕。"), gr.update(value="")
+    srt_path = os.path.splitext(path)[0] + ".srt"
+    try:
+        with open(srt_path, "w", encoding="utf-8") as fh:
+            fh.write(srt + "\n")
+    except OSError as exc:
+        return gr.update(value="字幕内容已生成，但保存文件失败：" + str(exc)[:200]), gr.update(value=srt)
+    return gr.update(value="已保存字幕：" + srt_path), gr.update(value=srt)
+
+
+def _ab_audio_value(path):
+    """Return a cache-safe value for a gr.Audio component, or None."""
+    if not path or not os.path.isfile(str(path)):
+        return None
+    try:
+        return output_audio.move_resource_to_block_cache(str(path))
+    except Exception:
+        return str(path)
+
+
+AB_MAX_SLOTS = 6
+
+
+def load_ab_many(selected_ids):
+    """Load two or more saved history results into a grid of audio players."""
+    ids = []
+    for value in selected_ids or []:
+        text_id = str(value)
+        if text_id not in ids:
+            ids.append(text_id)
+    blank = [gr.update(visible=False) for _ in range(AB_MAX_SLOTS)]
+    if len(ids) < 2:
+        gr.Warning("请至少选择 2 条历史记录进行对比。")
+        return [gr.update(value="请至少选择 2 条历史记录进行对比。")] + blank
+    too_many = max(0, len(ids) - AB_MAX_SLOTS)
+    ids = ids[:AB_MAX_SLOTS]
+    loaded = []
+    missing = 0
+    for entry_id in ids:
+        item = studio_history.find(STUDIO_DATA_DIR, entry_id)
+        path = str(item.get("output") or "") if item else ""
+        if item is None or not path or not os.path.isfile(path):
+            missing += 1
+            continue
+        loaded.append((item, path))
+    if not loaded:
+        return [gr.update(value="所选历史记录的音频文件不存在（可能已被移动或删除）。")] + blank
+    updates = []
+    for index in range(AB_MAX_SLOTS):
+        if index < len(loaded):
+            item, path = loaded[index]
+            text = str(item.get("text") or "").replace("\n", " ").strip()
+            preview = text[:22] + ("…" if len(text) > 22 else "")
+            label = chr(65 + index) + " · " + (preview or "（无文本）")
+            updates.append(gr.update(value=_ab_audio_value(path), label=label, visible=True))
+        else:
+            updates.append(gr.update(visible=False))
+    note = "已载入 " + str(len(loaded)) + " 个版本（" + chr(65) + "–" + chr(64 + len(loaded)) + "）。"
+    if missing:
+        note += " 有 " + str(missing) + " 条找不到音频，已跳过。"
+    if too_many:
+        note += " 最多同时对比 " + str(AB_MAX_SLOTS) + " 条，多余的已忽略。"
+    note += " 比较时可留意 seed、情感和高级参数是否不同。"
+    return [gr.update(value=note)] + updates
+
+
+def refresh_ab_choices():
+    return gr.update(choices=_history_choices())
+
+
 def save_default_output_settings(output_dir, output_format):
     try:
         saved = studio_out.save_settings(STUDIO_DATA_DIR, output_dir, output_format)
@@ -771,6 +926,50 @@ def save_default_output_settings(output_dir, output_format):
         return "已保存默认输出设置：" + str(resolved) + " · " + saved["default_output_format"]
     except Exception as exc:
         return "保存失败：" + html.escape(str(exc))
+
+
+def choose_custom_output_dir(current_display):
+    """Open the native folder picker for the this-session output folder."""
+    try:
+        chosen = studio_folder_picker.pick_folder(str(current_display or "").strip() or None)
+    except Exception as exc:
+        gr.Warning("无法打开文件夹选择窗口：" + str(exc))
+        return gr.update(), gr.update()
+    if not chosen:
+        return gr.update(), gr.update()
+    return gr.update(value=chosen), gr.update(value=chosen)
+
+
+def reset_custom_output_dir():
+    try:
+        default = str(studio_out.resolve_output_dir(STUDIO_DATA_DIR))
+    except Exception as exc:
+        gr.Warning("读取默认输出文件夹失败：" + str(exc))
+        return gr.update(), gr.update()
+    return gr.update(value=""), gr.update(value=default)
+
+
+def choose_default_output_dir(current_value):
+    try:
+        chosen = studio_folder_picker.pick_folder(str(current_value or "").strip() or None)
+    except Exception as exc:
+        gr.Warning("无法打开文件夹选择窗口：" + str(exc))
+        return gr.update()
+    if not chosen:
+        return gr.update()
+    return gr.update(value=chosen)
+
+
+def save_default_output_settings_and_refresh(output_dir, output_format, custom_state):
+    """Save the default and refresh the absolute-path displays / session state."""
+    message = save_default_output_settings(output_dir, output_format)
+    try:
+        new_default = str(studio_out.resolve_output_dir(STUDIO_DATA_DIR))
+    except Exception:
+        return message, gr.update(), gr.update(), gr.update()
+    if str(custom_state or "").strip():
+        return message, gr.update(value=new_default), gr.update(), gr.update()
+    return message, gr.update(value=new_default), gr.update(value=new_default), gr.update(value="")
 
 
 def _history_choices(limit=15):
@@ -1027,7 +1226,6 @@ with gr.Blocks(
         <nav aria-label="项目与 API">
           <span class="studio-local">本地运行</span>
           <a href="/api/v1/docs">API 文档</a>
-          <a href="/api/v1/admin">API 管理</a>
           <a href="https://arxiv.org/abs/{arxiv_id}" target="_blank" rel="noopener">技术论文 <span aria-hidden="true">↗</span></a>
           <button type="button" id="studio-settings-button">
             <span aria-hidden="true">⚙</span> 设置
@@ -1136,86 +1334,17 @@ with gr.Blocks(
                             interactive=True, elem_id="studio-generate",
                         )
 
-                    with gr.Accordion("情感控制", open=False, elem_classes=["studio-setting"]):
-                        experimental_checkbox = gr.Checkbox(label=i18n("显示实验功能"), value=False, visible=LOAD_QWEN_EMO)
-                        # 情感控制选项部分
-                        with gr.Row():
-                            emo_control_method = gr.Radio(
-                                choices=EMO_CHOICES_OFFICIAL,
-                                type="index",
-                                value=EMO_CHOICES_OFFICIAL[0], label=i18n("情感控制方式"))
-                            # we MUST have an extra, INVISIBLE list of *all* emotion control
-                            # methods so that gr.Dataset() can fetch ALL control mode labels!
-                            # otherwise, the gr.Dataset()'s experimental labels would be empty!
-                            emo_control_method_all = gr.Radio(
-                                choices=EMO_CHOICES_ALL,
-                                type="index",
-                                value=EMO_CHOICES_ALL[0], label=i18n("情感控制方式"),
-                                visible=False)  # do not render
-                        # 情感参考音频部分
-                        with gr.Group(visible=False) as emotion_reference_group:
-                            with gr.Row():
-                                emo_upload = gr.Audio(label=i18n("上传情感参考音频"), type="filepath")
-                            gr.Markdown(i18n("音色提示：建议情感权重从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。"))
-                            gr.Markdown(i18n("尽量选用同性别或音域相近的情感参考音频；跨性别/跨音域时，即使 0.65 也可能拉偏音高。"))
+                    emotion_settings_open_btn = gr.Button(
+                        "🎭 情感控制（语气 · 向量 · 参考）",
+                        size="sm",
+                        elem_id="studio-emotion-settings-open",
+                    )
 
-                        # 情感随机采样
-                        with gr.Row(visible=False) as emotion_randomize_group:
-                            emo_random = gr.Checkbox(label=i18n("情感随机采样"), value=False)
-
-                        # 情感向量控制部分
-                        with gr.Group(visible=False) as emotion_vector_group:
-                            with gr.Row():
-                                with gr.Column():
-                                    vec1 = gr.Slider(label=i18n("喜"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                    vec2 = gr.Slider(label=i18n("怒"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                    vec3 = gr.Slider(label=i18n("哀"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                    vec4 = gr.Slider(label=i18n("惧"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                with gr.Column():
-                                    vec5 = gr.Slider(label=i18n("厌恶"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                    vec6 = gr.Slider(label=i18n("低落"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                    vec7 = gr.Slider(label=i18n("惊喜"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                                    vec8 = gr.Slider(label=i18n("平静"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
-                            gr.Markdown(i18n("音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；建议先从中等强度试听。"))
-
-                        with gr.Group(visible=False) as emo_text_group:
-                            create_experimental_warning_message()
-                            with gr.Row():
-                                emo_text = gr.Textbox(label=i18n("情感描述文本"),
-                                                      placeholder=i18n("请输入情绪描述（或留空以自动使用目标文本作为情绪描述）"),
-                                                      value="",
-                                                      info=i18n("例如：委屈巴巴、危险在悄悄逼近"))
-
-                        with gr.Row(visible=False) as emo_weight_group:
-                            emo_weight = gr.Slider(label=i18n("情感权重"), minimum=0.0, maximum=1.0, value=0.65, step=0.01)
-
-                    _studio_out_settings = studio_out.load_settings(STUDIO_DATA_DIR)
-                    with gr.Accordion("输出设置", open=False, elem_classes=["studio-setting"]):
-                        with gr.Column():
-                            output_format = gr.Dropdown(
-                                choices=["wav", "mp3", "flac"],
-                                value=_studio_out_settings["default_output_format"],
-                                label="输出格式",
-                                info="WAV 无损 · MP3 192 kbps · FLAC 无损压缩",
-                                elem_id="studio-output-format",
-                            )
-                            custom_output_dir = gr.Textbox(
-                                label="本次自定义输出文件夹（可选）",
-                                value="",
-                                placeholder="留空 = 使用默认输出文件夹",
-                                info="留空时使用默认文件夹。",
-                                elem_id="studio-custom-output-dir",
-                            )
-                        with gr.Column():
-                            default_output_dir = gr.Textbox(
-                                label="默认输出文件夹",
-                                value=_studio_out_settings["default_output_dir"],
-                                info="支持绝对路径和相对安装目录的路径。",
-                                elem_id="studio-default-output-dir",
-                            )
-                            save_default_output_btn = gr.Button("保存为默认输出设置", variant="secondary")
-                        output_settings_msg = gr.Markdown("")
-
+                    output_settings_open_btn = gr.Button(
+                        "⚙ 输出设置（格式 · 文件夹 · 后期）",
+                        size="sm",
+                        elem_id="studio-output-settings-open",
+                    )
 
             with gr.Column(elem_id="studio-extra-settings"):
                 _has_glossary = not IS_V25 and hasattr(tts, 'normalizer')
@@ -1244,73 +1373,92 @@ with gr.Blocks(
                             )
 
                 with gr.Accordion("高级生成参数", open=False, visible=True, elem_classes=["studio-setting"]) as advanced_settings_group:
+                    gr.Markdown(f"**{i18n('GPT2 采样设置')}** _{i18n('参数会影响音频多样性和生成速度详见')} [Generation strategies](https://huggingface.co/docs/transformers/main/en/generation_strategies)._")
                     with gr.Row():
-                        with gr.Column(scale=1):
-                            gr.Markdown(f"**{i18n('GPT2 采样设置')}** _{i18n('参数会影响音频多样性和生成速度详见')} [Generation strategies](https://huggingface.co/docs/transformers/main/en/generation_strategies)._")
-                            with gr.Row():
-                                do_sample = gr.Checkbox(label="do_sample", value=True, info=i18n("是否进行采样"))
-                                temperature = gr.Slider(label="temperature", minimum=0.1, maximum=2.0, value=0.8, step=0.1)
-                            with gr.Row():
-                                top_p = gr.Slider(label="top_p", minimum=0.0, maximum=1.0, value=0.8, step=0.01)
-                                top_k = gr.Slider(label="top_k", minimum=0, maximum=100, value=30, step=1)
-                                num_beams = gr.Slider(label="num_beams", value=3, minimum=1, maximum=10, step=1)
-                            with gr.Row():
-                                repetition_penalty = gr.Number(label="repetition_penalty", precision=None, value=10.0, minimum=0.1, maximum=20.0, step=0.1)
-                                length_penalty = gr.Number(label="length_penalty", precision=None, value=0.0, minimum=-2.0, maximum=2.0, step=0.1)
-                            max_mel_tokens = gr.Slider(label="max_mel_tokens", value=1500, minimum=50, maximum=tts.cfg.gpt.max_mel_tokens, step=10, info=i18n("生成Token最大数量，过小导致音频被截断"), key="max_mel_tokens")
-                            # with gr.Row():
-                            #     typical_sampling = gr.Checkbox(label="typical_sampling", value=False, info="不建议使用")
-                            #     typical_mass = gr.Slider(label="typical_mass", value=0.9, minimum=0.0, maximum=1.0, step=0.1)
-                        with gr.Column(scale=2):
-                            gr.Markdown(f'**{i18n("分句设置")}** _{i18n("参数会影响音频质量和生成速度")}_')
-                            with gr.Row():
-                                initial_value = max(20, min(tts.cfg.gpt.max_text_tokens, cmd_args.gui_seg_tokens))
-                                max_text_tokens_per_segment = gr.Slider(
-                                    label=i18n("分句最大Token数"), value=initial_value, minimum=20, maximum=tts.cfg.gpt.max_text_tokens, step=2, key="max_text_tokens_per_segment",
-                                    info=i18n("建议80~200之间，值越大，分句越长；值越小，分句越碎；过小过大都可能导致音频质量不高"),
-                                )
-                            with gr.Accordion(i18n("预览分句结果"), open=True) as segments_settings:
-                                segments_preview = gr.Dataframe(
-                                    headers=[i18n("序号"), i18n("分句内容"), i18n("Token数")],
-                                    key="segments_preview",
-                                    wrap=True,
-                                )
+                        do_sample = gr.Checkbox(label="do_sample", value=True, info=i18n("是否进行采样"))
+                        temperature = gr.Slider(label="temperature", minimum=0.1, maximum=2.0, value=0.8, step=0.1)
+                    with gr.Row():
+                        top_p = gr.Slider(label="top_p", minimum=0.0, maximum=1.0, value=0.8, step=0.01)
+                        top_k = gr.Slider(label="top_k", minimum=0, maximum=100, value=30, step=1)
+                        num_beams = gr.Slider(label="num_beams", value=3, minimum=1, maximum=10, step=1)
+                    with gr.Row():
+                        repetition_penalty = gr.Number(label="repetition_penalty", precision=None, value=10.0, minimum=0.1, maximum=20.0, step=0.1)
+                        length_penalty = gr.Number(label="length_penalty", precision=None, value=0.0, minimum=-2.0, maximum=2.0, step=0.1)
+                    max_mel_tokens = gr.Slider(label="max_mel_tokens", value=1500, minimum=50, maximum=tts.cfg.gpt.max_mel_tokens, step=10, info=i18n("生成Token最大数量，过小导致音频被截断"), key="max_mel_tokens")
+                    # with gr.Row():
+                    #     typical_sampling = gr.Checkbox(label="typical_sampling", value=False, info="不建议使用")
+                    #     typical_mass = gr.Slider(label="typical_mass", value=0.9, minimum=0.0, maximum=1.0, step=0.1)
+                    gr.Markdown(f'**{i18n("分句设置")}** _{i18n("参数会影响音频质量和生成速度")}_')
+                    with gr.Row():
+                        initial_value = max(20, min(tts.cfg.gpt.max_text_tokens, cmd_args.gui_seg_tokens))
+                        max_text_tokens_per_segment = gr.Slider(
+                            label=i18n("分句最大Token数"), value=initial_value, minimum=20, maximum=tts.cfg.gpt.max_text_tokens, step=2, key="max_text_tokens_per_segment",
+                            info=i18n("建议80~200之间，值越大，分句越长；值越小，分句越碎；过小过大都可能导致音频质量不高"),
+                        )
+                    with gr.Accordion(i18n("预览分句结果"), open=True) as segments_settings:
+                        segments_preview = gr.Dataframe(
+                            headers=[i18n("序号"), i18n("分句内容"), i18n("Token数")],
+                            key="segments_preview",
+                            wrap=True,
+                        )
+                    with gr.Row():
+                        seed_input = gr.Number(
+                            label="seed（随机种子）",
+                            value=-1, precision=0, minimum=-1, maximum=2147483647, step=1,
+                            info="留空或 -1 = 每次随机；填 ≥0 的整数可复现同一次采样（需相同输入、参数、模型与软件栈）。",
+                        )
                     advanced_params = [
                         do_sample, top_p, top_k, temperature,
                         length_penalty, num_beams, repetition_penalty, max_mel_tokens,
                         # typical_sampling, typical_mass,
                     ]
 
-                # we must use `gr.Dataset` to support dynamic UI rewrites, since `gr.Examples`
-                # binds tightly to UI and always restores the initial state of all components,
-                # such as the list of available choices in emo_control_method.
-                # these components are NOT "connected". it just reads the column labels/available
-                # states from them, so we MUST link to the "all options" versions of all components,
-                # such as `emo_control_method_all` (to be able to see EXPERIMENTAL text labels)!
-                example_components = [prompt_audio,
-                                emo_control_method_all,  # important: support all mode labels!
-                                input_text_single,
-                                emo_upload,
-                                emo_weight,
-                                emo_text,
-                                vec1, vec2, vec3, vec4, vec5, vec6, vec7, vec8]
-                # v2.5: append the language column so ja/es/ar examples auto-select it
-                if IS_V25:
-                    example_components.append(lang_dropdown)
-                with gr.Accordion(i18n("快速示例 · 点一行即可填入"), open=False, elem_classes=["studio-setting"]):
-                    example_table = gr.Dataset(
-                        label="Examples",
-                        samples_per_page=20,
-                        samples=get_example_cases(include_experimental=False),
-                        type="values",
-                        components=example_components,
+                with gr.Accordion(i18n("快速示例 · 选一条填入"), open=False, elem_classes=["studio-setting"]):
+                    gr.Markdown("选择一个示例，会代入参考音色、情感控制、文本和语言。")
+                    example_picker = gr.Dropdown(
+                        label="快速示例",
+                        choices=example_choice_items(),
+                        value=None,
                     )
+
                 with gr.Accordion("生成历史 · 一键复用", open=False, elem_classes=["studio-setting"]):
                     history_note = gr.Markdown(_history_choices() and "最近生成记录；选择后点“填入所选历史”。" or "还没有生成历史。生成一次语音后这里会记录。")
                     history_picker = gr.Dropdown(label="选择一条历史", choices=_history_choices(), value=None)
                     with gr.Row():
                         history_reuse_btn = gr.Button("填入所选历史（台词 / 语言 / 时长）", size="sm")
                         history_refresh_btn = gr.Button("刷新历史", size="sm")
+
+                with gr.Accordion("批量生成（一行一条）", open=False, elem_classes=["studio-setting"]):
+                    gr.Markdown("沿用当前参考音色、语言、情感设置与高级参数，按行逐条合成；每行写一条台词。")
+                    batch_text = gr.TextArea(label="批量文本（一行一条）", lines=4, placeholder="第一句台词\n第二句台词")
+                    batch_run_btn = gr.Button("开始批量生成", size="sm")
+                    batch_status = gr.Textbox(label="批量进度与结果", lines=4, interactive=False)
+
+                with gr.Accordion("字幕 SRT（Whisper）", open=False, elem_classes=["studio-setting"]):
+                    gr.Markdown("用本机 Whisper small（CPU）识别当前「生成结果」的音频，并保存同名 .srt。首次使用会加载模型；识别文本可能和原台词有出入。")
+                    srt_btn = gr.Button("为当前结果生成 SRT 字幕", size="sm")
+                    srt_status = gr.Textbox(label="字幕文件", lines=1, interactive=False)
+                    srt_text = gr.Textbox(label="SRT 内容（可复制）", lines=4, interactive=False)
+
+                with gr.Accordion("多版本对比试听", open=False, elem_classes=["studio-setting"]):
+                    gr.Markdown("从生成历史里选 **2 条或更多** 结果一起试听，用来比较不同 seed、参数或情感设置。")
+                    ab_choice = gr.Dropdown(
+                        label="选择要对比的版本（可多选）",
+                        choices=_history_choices(),
+                        value=[],
+                        multiselect=True,
+                    )
+                    with gr.Row():
+                        ab_load_btn = gr.Button("载入所选版本", size="sm")
+                        ab_refresh_btn = gr.Button("刷新候选", size="sm")
+                    ab_note = gr.Markdown("")
+                    ab_slot_audios = []
+                    for _ab_row_start in range(0, AB_MAX_SLOTS, 2):
+                        with gr.Row():
+                            for _ab_index in range(_ab_row_start, _ab_row_start + 2):
+                                ab_slot_audios.append(
+                                    gr.Audio(label="版本 " + chr(65 + _ab_index), interactive=False, visible=False)
+                                )
 
 
         with gr.Tab("音色档案", id="voices", elem_id="studio-voices") as voices_tab:
@@ -1368,6 +1516,13 @@ with gr.Blocks(
                             voice_delete_btn = gr.Button("从该素材库删除所选", elem_classes=["studio-danger"], interactive=False)
 
     # ---------------------------------------------------------------------------
+
+        with gr.Tab("API 管理", id="api-admin", elem_id="studio-api-admin"):
+            gr.HTML(
+                '<iframe src="/api/v1/admin" class="studio-api-admin-frame" title="API 管理" loading="lazy"></iframe>',
+                container=False,
+            )
+
     # Save Preset Modal (global overlay, placed after all tabs)
     # ---------------------------------------------------------------------------
     with gr.Column(
@@ -1390,6 +1545,122 @@ with gr.Blocks(
                 modal_confirm_btn = gr.Button(
                     i18n("确认"), scale=1, variant="primary"
                 )
+
+
+    _studio_out_settings = studio_out.load_settings(STUDIO_DATA_DIR)
+    _initial_output_dir = str(studio_out.resolve_output_dir(STUDIO_DATA_DIR))
+    with gr.Column(
+        visible=False,
+        elem_classes=["preset-modal-overlay", "output-settings-modal-overlay"],
+        elem_id="studio-output-settings-modal",
+    ) as output_settings_modal:
+        with gr.Column(elem_classes=["preset-modal-content", "output-settings-modal-content"]):
+            gr.Markdown("### 输出设置")
+            output_format = gr.Dropdown(
+                choices=["wav", "mp3", "flac"],
+                value=_studio_out_settings["default_output_format"],
+                label="输出格式",
+                info="WAV 无损 · MP3 192 kbps · FLAC 无损压缩",
+                elem_id="studio-output-format",
+            )
+            gr.Markdown("**本次输出文件夹**")
+            with gr.Row():
+                custom_output_dir_display = gr.Textbox(
+                    label="本次输出文件夹（绝对路径）",
+                    value=_initial_output_dir,
+                    interactive=False,
+                    show_copy_button=True,
+                    elem_id="studio-custom-output-dir",
+                )
+                custom_output_dir_btn = gr.Button("📁 更改", size="sm", min_width=90, scale=0)
+            custom_output_dir_reset_btn = gr.Button("恢复使用默认输出文件夹", size="sm")
+            custom_output_dir_state = gr.State("")
+            gr.Markdown("**默认输出文件夹**")
+            with gr.Row():
+                default_output_dir = gr.Textbox(
+                    label="默认输出文件夹（绝对路径）",
+                    value=_initial_output_dir,
+                    show_copy_button=True,
+                    info="点「📁 更改」用资源管理器选择；改完要点下面的「保存为默认输出设置」。",
+                    elem_id="studio-default-output-dir",
+                )
+                default_output_dir_btn = gr.Button("📁 更改", size="sm", min_width=90, scale=0)
+            save_default_output_btn = gr.Button("保存为默认输出设置", variant="secondary")
+            output_settings_msg = gr.Markdown("")
+            with gr.Row():
+                normalize_loudness = gr.Checkbox(
+                    label="峰值归一化（-1 dBFS）",
+                    value=False,
+                    info="可选后期：把生成音频的峰值统一到 -1 dBFS，默认关闭。",
+                )
+                trim_silence = gr.Checkbox(
+                    label="裁剪首尾静音",
+                    value=False,
+                    info="可选后期：按 -45 dBFS 阈值裁掉首尾静音，保留 80ms 余量，默认关闭。",
+                )
+            with gr.Row():
+                output_settings_close_btn = gr.Button("完成", variant="primary")
+
+    with gr.Column(
+        visible=False,
+        elem_classes=["preset-modal-overlay", "emotion-modal-overlay"],
+        elem_id="studio-emotion-settings-modal",
+    ) as emotion_settings_modal:
+        with gr.Column(elem_classes=["preset-modal-content", "emotion-modal-content"]):
+            gr.Markdown("### 情感控制")
+            experimental_checkbox = gr.Checkbox(label=i18n("显示实验功能"), value=False, visible=LOAD_QWEN_EMO)
+            # 情感控制选项部分
+            with gr.Row():
+                emo_control_method = gr.Radio(
+                    choices=EMO_CHOICES_OFFICIAL,
+                    type="index",
+                    value=EMO_CHOICES_OFFICIAL[0], label=i18n("情感控制方式"))
+                # we MUST have an extra, INVISIBLE list of *all* emotion control
+                # methods so that gr.Dataset() can fetch ALL control mode labels!
+                # otherwise, the gr.Dataset()'s experimental labels would be empty!
+                emo_control_method_all = gr.Radio(
+                    choices=EMO_CHOICES_ALL,
+                    type="index",
+                    value=EMO_CHOICES_ALL[0], label=i18n("情感控制方式"),
+                    visible=False)  # do not render
+            # 情感参考音频部分
+            with gr.Group(visible=False) as emotion_reference_group:
+                with gr.Row():
+                    emo_upload = gr.Audio(label=i18n("上传情感参考音频"), type="filepath")
+                gr.Markdown(i18n("音色提示：建议情感权重从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。"))
+                gr.Markdown(i18n("尽量选用同性别或音域相近的情感参考音频；跨性别/跨音域时，即使 0.65 也可能拉偏音高。"))
+
+            # 情感随机采样
+            with gr.Row(visible=False) as emotion_randomize_group:
+                emo_random = gr.Checkbox(label=i18n("情感随机采样"), value=False)
+
+            # 情感向量控制部分
+            with gr.Group(visible=False) as emotion_vector_group:
+                with gr.Row():
+                    with gr.Column():
+                        vec1 = gr.Slider(label=i18n("喜"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                        vec2 = gr.Slider(label=i18n("怒"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                        vec3 = gr.Slider(label=i18n("哀"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                        vec4 = gr.Slider(label=i18n("惧"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                    with gr.Column():
+                        vec5 = gr.Slider(label=i18n("厌恶"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                        vec6 = gr.Slider(label=i18n("低落"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                        vec7 = gr.Slider(label=i18n("惊喜"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                        vec8 = gr.Slider(label=i18n("平静"), minimum=0.0, maximum=1.0, value=0.0, step=0.05)
+                gr.Markdown(i18n("音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；建议先从中等强度试听。"))
+
+            with gr.Group(visible=False) as emo_text_group:
+                create_experimental_warning_message()
+                with gr.Row():
+                    emo_text = gr.Textbox(label=i18n("情感描述文本"),
+                                          placeholder=i18n("请输入情绪描述（或留空以自动使用目标文本作为情绪描述）"),
+                                          value="",
+                                          info=i18n("例如：委屈巴巴、危险在悄悄逼近"))
+
+            with gr.Row(visible=False) as emo_weight_group:
+                emo_weight = gr.Slider(label=i18n("情感权重"), minimum=0.0, maximum=1.0, value=0.65, step=0.01)
+            with gr.Row():
+                emotion_settings_close_btn = gr.Button("完成", variant="primary")
 
     def on_example_click(example):
         print(f"Example clicked: ({len(example)} values) = {example!r}")
@@ -1424,14 +1695,24 @@ with gr.Blocks(
                                  vec1, vec2, vec3, vec4, vec5, vec6, vec7, vec8]
     if IS_V25:
         example_outputs.append(lang_dropdown)
-    example_table.click(on_example_click,
-                        inputs=[example_table],
+    def on_example_pick(example_id):
+        try:
+            index = int(example_id)
+        except (TypeError, ValueError):
+            return [gr.update() for _ in example_outputs]
+        if index < 0 or index >= len(example_cases):
+            return [gr.update() for _ in example_outputs]
+        return on_example_click(example_cases[index])
+
+    example_picker.input(on_example_pick,
+                        inputs=[example_picker],
                         outputs=example_outputs
     ).success(
         fn=lambda: gr.update(value=""),
         outputs=[load_preset_dropdown],
         api_name=False,
     )
+
 
     def on_input_text_change(text, max_text_tokens_per_segment, lang_choice):
         if text and len(text) > 0:
@@ -1558,13 +1839,13 @@ with gr.Blocks(
 
         return (
             gr.update(choices=new_choices, value=new_choices[new_index]),
-            gr.update(samples=get_example_cases(include_experimental=is_experimental)),
+            gr.update(choices=example_choice_items(is_experimental), value=None),
         )
 
     experimental_checkbox.change(
         on_experimental_change,
         inputs=[experimental_checkbox, emo_control_method],
-        outputs=[emo_control_method, example_table]
+        outputs=[emo_control_method, example_picker]
     )
 
     def on_glossary_checkbox_change(is_enabled):
@@ -1810,31 +2091,73 @@ with gr.Blocks(
         outputs=[load_preset_dropdown, manage_preset_dropdown],
     )
 
+    custom_output_dir_btn.click(
+        choose_custom_output_dir,
+        inputs=[custom_output_dir_display],
+        outputs=[custom_output_dir_state, custom_output_dir_display],
+    )
+    custom_output_dir_reset_btn.click(
+        reset_custom_output_dir,
+        inputs=[],
+        outputs=[custom_output_dir_state, custom_output_dir_display],
+    )
+    default_output_dir_btn.click(
+        choose_default_output_dir,
+        inputs=[default_output_dir],
+        outputs=[default_output_dir],
+    )
     save_default_output_btn.click(
-        save_default_output_settings,
-        inputs=[default_output_dir, output_format],
-        outputs=[output_settings_msg],
+        save_default_output_settings_and_refresh,
+        inputs=[default_output_dir, output_format, custom_output_dir_state],
+        outputs=[output_settings_msg, default_output_dir, custom_output_dir_display, custom_output_dir_state],
     )
 
+    output_settings_open_btn.click(
+        lambda: gr.update(visible=True), inputs=[], outputs=[output_settings_modal], api_name=False,
+    )
+    output_settings_close_btn.click(
+        lambda: gr.update(visible=False), inputs=[], outputs=[output_settings_modal], api_name=False,
+    )
+    emotion_settings_open_btn.click(
+        lambda: gr.update(visible=True), inputs=[], outputs=[emotion_settings_modal], api_name=False,
+    )
+    emotion_settings_close_btn.click(
+        lambda: gr.update(visible=False), inputs=[], outputs=[emotion_settings_modal], api_name=False,
+    )
     voice_add_btn.click(add_voice_references, inputs=[manage_preset_dropdown, voice_upload], outputs=[voice_lib_status, voice_choice, voice_upload])
     voice_use_best_btn.click(use_best_voice_reference, inputs=[manage_preset_dropdown], outputs=[voice_lib_status, preset_details_markdown])
     voice_use_selected_btn.click(use_selected_voice_reference, inputs=[manage_preset_dropdown, voice_choice], outputs=[voice_lib_status, preset_details_markdown])
     voice_delete_btn.click(delete_voice_reference, inputs=[manage_preset_dropdown, voice_choice], outputs=[voice_lib_status, voice_choice, preset_details_markdown])
 
+    _shared_generation_inputs = [
+        emo_control_method, prompt_audio, input_text_single,
+        lang_dropdown,
+        emo_upload, emo_weight,
+        vec1, vec2, vec3, vec4, vec5, vec6, vec7, vec8,
+        emo_text, emo_random,
+        max_text_tokens_per_segment,
+        duration_factor,
+        output_format,
+        custom_output_dir_state,
+        seed_input,
+        normalize_loudness,
+        trim_silence,
+        *advanced_params,
+    ]
     gen_event = gen_button.click(gen_single,
-                     inputs=[emo_control_method,prompt_audio, input_text_single,
-                            lang_dropdown,
-                            emo_upload, emo_weight,
-                            vec1, vec2, vec3, vec4, vec5, vec6, vec7, vec8,
-                             emo_text,emo_random,
-                             max_text_tokens_per_segment,
-                             duration_factor,
-                             output_format,
-                             custom_output_dir,
-                             *advanced_params,
-                     ],
+                     inputs=_shared_generation_inputs,
                      outputs=[output_audio, output_path_display])
+    batch_run_btn.click(gen_batch,
+                        inputs=[batch_text] + _shared_generation_inputs,
+                        outputs=[batch_status])
+    srt_btn.click(make_subtitle,
+                  inputs=[output_path_display, lang_dropdown],
+                  outputs=[srt_status, srt_text])
+    ab_load_btn.click(load_ab_many, inputs=[ab_choice],
+                      outputs=[ab_note] + ab_slot_audios)
+    ab_refresh_btn.click(refresh_ab_choices, outputs=[ab_choice])
     gen_event.then(refresh_history, outputs=[history_picker, history_note])
+    gen_event.then(refresh_ab_choices, outputs=[ab_choice])
     history_reuse_btn.click(load_history, inputs=[history_picker],
                             outputs=[input_text_single, lang_dropdown, duration_factor, history_note])
     history_refresh_btn.click(refresh_history, outputs=[history_picker, history_note])

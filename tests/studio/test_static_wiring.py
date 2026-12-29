@@ -51,11 +51,11 @@ def test_installer_script_is_offline_per_user_and_keeps_data():
 def test_signed_release_metadata_and_slim_installer_config():
     import studio
 
-    assert studio.__version__ == "0.1.3"
+    assert studio.__version__ == "0.1.4"
     installer = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8-sig")
     assert "AppPublisher=圆环科技部" in installer
     assert "VersionInfoCompany=圆环科技部" in installer
-    assert "#define MyAppVersion \"0.1.3\"" in installer
+    assert "#define MyAppVersion \"0.1.4\"" in installer
     assert "Compression=zip/1" in installer
     assert "SolidCompression=no" in installer
     assert 'Excludes: "*.lib,*.h,*.hpp,*.pdb"' in installer
@@ -95,3 +95,19 @@ def test_emotion_timbre_hint_is_wired_in_ui_localised_and_documented():
     api_docs = (ROOT / 'studio' / 'api.py').read_text(encoding='utf-8')
     assert 'emo_alpha' in api_docs and '0.7 以上可能改变音高或音色' in api_docs
     assert '0.7 以上可能改变音高' in (ROOT / 'docs' / 'studio' / '接口文档.md').read_text(encoding='utf-8')
+
+
+def test_api_admin_is_a_main_tab_not_a_header_link():
+    source = (ROOT / "webui.py").read_text(encoding="utf-8")
+    assert 'with gr.Tab("API 管理"' in source
+    assert '<iframe src="/api/v1/admin"' in source
+    assert '<a href="/api/v1/admin">API 管理</a>' not in source
+    css = (ROOT / "studio" / "ui" / "studio-ui.css").read_text(encoding="utf-8")
+    assert ".studio-api-admin-frame" in css
+
+
+def test_api_admin_iframe_auto_height_script_present():
+    js = (ROOT / "studio" / "ui" / "studio-ui.js").read_text(encoding="utf-8")
+    assert "fitApiAdminFrames" in js
+    assert "studio-api-admin-frame" in js
+    assert "doc.documentElement?.scrollHeight" in js

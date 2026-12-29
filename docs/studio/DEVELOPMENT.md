@@ -313,3 +313,17 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 发布下载：GitHub Release 正文、README、CURRENT、0.1.3 说明加入用户提供的百度网盘链接（提取码 1234）。曾完成六卷拆分并校验拼回哈希，但实测 GitHub 单连接上传仅约 0.16MB/s（39 分钟 23%），已取消并删除未完成附件与临时资产；改走网盘。
 - GitHub 首页：原上游 IndexTTS README 用 `git mv` 保留为根 `README_UPSTREAM.md`；根 `README.md` 改为 Studio 0.1.3 入口（状态/哈希、功能、快速开始、验证、许可与上游链接），避免访客误以为这是官方 IndexTTS 的 README。`docs/README_*.md` 的 English 链接同步指向 `README_UPSTREAM.md`。
 - README 首页重写为详细功能型：居中 logo/徽章、主界面截图 `docs/studio/images/studio-main.png`、功能与 API 表、系统要求、下载步骤、评测与文档地图；不改变 0.1.3 ZIP。
+
+
+## 0.1.4 定稿与便携包（2026-12-28）
+
+- 版本：`studio.__version__`、`version_info.txt`、`installer.iss`、`build_installer.ps1`、版本断言与验收脚本改为 0.1.4；`IndexTTS 2.5.exe` 用 PyInstaller 重构建并重签，FileVersion=ProductVersion=0.1.4。
+- 更新：seed、峰值归一化/静音裁剪、字幕 SRT、原生文件夹选择、多版本对比、快速示例/历史下拉滚动锚定、设置/输出/情感浮层、内嵌 API 管理标签页与管理台输出设置同步、任务状态持久化、主题同步与浅色灰色配色、设置弹窗收紧。
+- 暂存包：以 0.1.3 便携 ZIP 为底座，改名 0.1.4 后覆盖当前源码/文档/测试并放入 0.1.4 exe；未改模型和 runtime，未加入验收脚本（仍在仓库）。便携 `.venv` 内测试 116 passed, 2 skipped。
+- 最终 ZIP：`dist\IndexTTS-Studio-0.1.4-Portable-Windows-x64.zip`，**10,302,931,939 字节**，SHA-256 `ed1981663ed9ae2af13dd6da667e83bdf0573dc1459484b059f6f57ee14ae3b4`；`7z t` Everything is Ok（34,860 文件 / 4,438 目录），包内 `SHA256SUMS.txt` 34,858 条 0 missing / 0 mismatch。旧 0.1.3 ZIP 与旧 SHA 清单移到 `dev-artifacts/backups/`。
+
+## 0.1.4 发布同步（2026-12-29）
+
+- 0.1.4 上传百度网盘：https://pan.baidu.com/s/1Je2l61ttMEiOjwwAvKS8Tw?pwd=1234 （提取码 1234）。README、CURRENT、0.1.4 便携版说明已写入新链接、大小 **10,302,931,939 字节** 与 SHA-256 `ed1981663ed9ae2af13dd6da667e83bdf0573dc1459484b059f6f57ee14ae3b4`。
+- 0.1.3 便携说明移入 `docs/studio/archive/0.1.3便携版说明.md` 并加历史横幅、修正旧归档链接；README 文档地图改指 0.1.4 说明。
+- 发布前复验：`Get-FileHash` 与 `dist/SHA256SUMS.txt` 一致；`7z t` Everything is Ok（34,860 文件 / 4,438 目录，README 原 4,437 已修正）；源码 `pytest tests/studio -q` = 116 passed, 2 skipped；六张 README 图例用 0.1.4 水印重新生成。

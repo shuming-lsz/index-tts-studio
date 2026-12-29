@@ -26,7 +26,7 @@ def base(no, title, subtitle, h):
         t = y / max(1, h - 1)
         col = tuple(round(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
         d.line((0, y, W, y), fill=col)
-    d.text((W - 36, 36), "INDEX TTS STUDIO 0.1.3", font=F(16, True), fill=(156, 147, 188), anchor="ra")
+    d.text((W - 36, 36), "INDEX TTS STUDIO 0.1.4", font=F(16, True), fill=(156, 147, 188), anchor="ra")
     d.rounded_rectangle((38, 30, 98, 90), radius=22, fill=PURPLE)
     d.text((68, 59), no, font=F(26, True), fill=WHITE, anchor="mm")
     d.text((116, 25), title, font=F(47, True), fill=INK)

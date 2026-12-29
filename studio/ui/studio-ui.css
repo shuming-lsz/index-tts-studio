@@ -1,32 +1,32 @@
 :root {
   color-scheme: light;
-  --studio-page: #f5f5fa;
-  --studio-card: #fff;
-  --studio-input: #f8f8fc;
-  --studio-line: #aaa5bb;
-  --studio-control-line: #827b9a;
+  --studio-page: #e8e7ed;
+  --studio-card: #f5f4f8;
+  --studio-input: #eeedf2;
+  --studio-line: #9b96aa;
+  --studio-control-line: #7f798f;
   --studio-control-hover: #765ab8;
   --studio-focus: #7655d7;
-  --studio-focus-ring: #e6dfff;
+  --studio-focus-ring: #dcd6e7;
   --studio-mark-fill: #5a3bd0;
   --studio-primary: #5a3bd0;
   --studio-primary-hover: #4829b9;
-  --studio-upload: #f8f6ff;
+  --studio-upload: #eeedf4;
   --studio-upload-line: #8d75c6;
   --studio-active: #236445;
-  --studio-active-fill: #e8f5ee;
+  --studio-active-fill: #e2ebe5;
   --studio-status-dot: #388862;
   --studio-error: #9c2942;
-  --studio-error-fill: #fff0f3;
+  --studio-error-fill: #f4e9ed;
   --studio-error-line: #c16f84;
   --studio-shade: #24223a12;
   --studio-ink: #24223a;
   --studio-muted: #504b65;
   --studio-disabled-ink: #635d76;
-  --studio-disabled-fill: #ece9f2;
+  --studio-disabled-fill: #e2dfe8;
   --studio-disabled-line: #b5aec3;
   --studio-accent: #5a3bd0;
-  --studio-accent-soft: #eee9ff;
+  --studio-accent-soft: #e5e0ef;
   --studio-result: #252044;
 }
 
@@ -477,3 +477,75 @@ gradio-app:has(#studio-settings-button) footer {
   .studio-card { padding: 13px; }
   #studio-voice-source { flex-direction: column; }
 }
+
+.output-settings-modal-content {
+  flex-basis: 640px !important;
+  width: min(100%, 640px);
+}
+
+.emotion-modal-content {
+  flex-basis: 640px !important;
+  width: min(100%, 640px);
+}
+
+/* Gradio Column is a flex container: without flex-shrink:0, tall modal content squeezes
+   the output-format dropdown to zero height instead of scrolling. */
+/* Squeezed dropdown bug: Gradio Column is a flex container; without this, tall
+   modal content squeezes the output-format dropdown to zero height instead of scrolling. */
+.preset-modal-content > * { flex-shrink: 0 !important; }
+
+/* Lock the page behind any modal: wheel/touch outside the dialog must not scroll it. */
+html:has(.preset-modal-overlay:not(.hide)),
+body:has(.preset-modal-overlay:not(.hide)) { overflow: hidden !important; }
+
+.studio-api-admin-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 190px);
+  min-height: 680px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+
+/* Gradio's settings sheet is a full-height right drawer by default; make it a compact centered dialog. */
+.api-docs { align-items: center !important; justify-content: center !important; padding: 20px !important; box-sizing: border-box; }
+.api-docs .backdrop { flex: 0 0 0 !important; width: 0 !important; }
+.api-docs .api-docs-wrap {
+  width: min(100%, 430px) !important;
+  height: auto !important;
+  max-height: 85vh !important;
+  border-radius: 16px !important;
+  box-shadow: 0 16px 52px #0006 !important;
+}
+
+/* Light mode: the result card uses the same white card palette as every other card. */
+body:not(.dark) #studio-result-card {
+  background: var(--studio-card) !important;
+  border-color: var(--studio-line) !important;
+  color: var(--studio-ink) !important;
+  --body-text-color: var(--studio-ink) !important;
+  --body-text-color-subdued: var(--studio-muted) !important;
+  --studio-ink: #24223a !important;
+  --studio-muted: #504b65 !important;
+  --border-color-primary: #9b96aa !important;
+  --block-label-text-color: #24223a !important;
+  --block-background-fill: #f5f4f8 !important;
+  --block-info-text-color: #504b65 !important;
+  --input-background-fill: #eeedf2 !important;
+  --input-placeholder-color: #504b65 !important;
+  --input-border-color: #7f798f !important;
+  --color-accent: #5a3bd0 !important;
+}
+body:not(.dark) #studio-output {
+  background: #eeedf2 !important;
+  border-color: #9b96aa !important;
+  color: #504b65 !important;
+  --background-fill-primary: #f5f4f8 !important;
+  --background-fill-secondary: #eeedf2 !important;
+}
+body:not(.dark) #studio-output .empty { color: #504b65; }
+body:not(.dark) #studio-output-path .container { border-color: #7f798f; background: #f5f4f8; }
+body:not(.dark) #studio-output-path input { color: #24223a; }
+body:not(.dark) #studio-output-path [data-testid="block-info"] { color: #504b65; }
+body:not(.dark) #studio-output-path button { color: #24223a; }

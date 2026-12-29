@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""One-command acceptance report for a clean Windows PC (IndexTTS Studio 0.1.3).
+"""One-command acceptance report for a clean Windows PC (IndexTTS Studio 0.1.4).
 
-Run from an extracted 0.1.3 portable folder, normally via
+Run from an extracted 0.1.4 portable folder, normally via
 scripts\clean_machine_acceptance.cmd --zip <the-zip-you-downloaded>.
 The script only reads/hashes files and runs the project's existing checks; it
 does not install software or modify source code. The JSON and Markdown report
@@ -24,10 +24,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_VERSION = '0.1.3'
-EXPECTED_ZIP_BYTES = 10279922739
-EXPECTED_ZIP_SHA256 = '50994934b7519c56c3ecda816a8ccfecb2ba188cca45a9c97c1d8d32449ca932'
-ZIP_NAME = 'IndexTTS-Studio-0.1.3-Portable-Windows-x64.zip'
+EXPECTED_VERSION = '0.1.4'
+EXPECTED_ZIP_BYTES = 10302931939
+EXPECTED_ZIP_SHA256 = 'ed1981663ed9ae2af13dd6da667e83bdf0573dc1459484b059f6f57ee14ae3b4'
+ZIP_NAME = 'IndexTTS-Studio-0.1.4-Portable-Windows-x64.zip'
 
 
 def sha256_file(path: Path, progress_every: int = 0) -> str:
@@ -182,7 +182,7 @@ def write_report(report_dir: Path, stem: str, doc: dict) -> tuple[Path, Path]:
     md_path = report_dir / (stem + '.md')
     json_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     checks = doc['checks']
-    lines = ['# IndexTTS Studio 0.1.3 干净电脑验收报告', '',
+    lines = ['# IndexTTS Studio 0.1.4 干净电脑验收报告', '',
              '- 时间：' + doc['finished_at'],
              '- 主机：' + doc['hostname'] + ' · ' + doc['os'],
              '- Python：' + doc['python'] + '（64-bit=' + str(doc['is_64bit']) + '）',
@@ -195,7 +195,7 @@ def write_report(report_dir: Path, stem: str, doc: dict) -> tuple[Path, Path]:
         lines.append('| ' + check['name'] + ' | ' + check['status'] + ' | ' + str(check['seconds']) + ' | ' + detail + ' |')
     lines += ['', '完整日志在报告同目录的 *-<检查名>.log（如果生成）。', '',
               '## 人工确认（请在第二台电脑上实际检查）', '',
-              '- [ ] 双击 start-portable.cmd，窗口打开、页面显示 0.1.3 的当前交付说明',
+              '- [ ] 双击 start-portable.cmd，窗口打开、页面显示 0.1.4 的当前交付说明',
               '- [ ] 在页面生成一条中文语音并播放成功',
               '- [ ] 关闭窗口后重新打开，再生成一次成功',
               '- [ ] 断网后重新启动，确认不需要联网补下载',
@@ -207,10 +207,10 @@ def write_report(report_dir: Path, stem: str, doc: dict) -> tuple[Path, Path]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--root', help='解压后的 0.1.3 便携目录（默认：脚本所在目录的上一级）')
-    parser.add_argument('--zip', help='下载的 0.1.3 Portable Windows x64 ZIP 路径（强烈建议传）')
+    parser.add_argument('--root', help='解压后的 0.1.4 便携目录（默认：脚本所在目录的上一级）')
+    parser.add_argument('--zip', help='下载的 0.1.4 Portable Windows x64 ZIP 路径（强烈建议传）')
     parser.add_argument('--report-dir', help='报告目录（默认 桌面）')
-    parser.add_argument('--skip-manifest', action='store_true', help='跳过包内 34,676 条 SHA256SUMS 检查')
+    parser.add_argument('--skip-manifest', action='store_true', help='跳过包内 34,858 条 SHA256SUMS 检查')
     parser.add_argument('--skip-model-hash', action='store_true', help='跳过 6.76GB 模型 SHA256 检查')
     parser.add_argument('--skip-pytest', action='store_true', help='跳过 73 项 CPU 测试')
     parser.add_argument('--skip-e2e', action='store_true', help='跳过真实模型 E2E（会加载 GPU）')
@@ -231,9 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     report_dir = choose_report_dir(args.report_dir)
     stamp = time.strftime('%Y%m%d-%H%M%S')
     host = socket.gethostname().replace(' ', '_')
-    stem = f'IndexTTS-0.1.3-acceptance-{host}-{stamp}'
+    stem = f'IndexTTS-0.1.4-acceptance-{host}-{stamp}'
     started_at = time.strftime('%Y-%m-%d %H:%M:%S')
-    print('IndexTTS Studio 0.1.3 clean-machine acceptance')
+    print('IndexTTS Studio 0.1.4 clean-machine acceptance')
     print('root:', ROOT)
     print('report dir:', report_dir)
 

@@ -157,4 +157,73 @@
   } else {
     connectSettings();
   }
+
+  // Gradio computes a Dropdown option list position only when it opens. Its fixed-
+  // position list then stays at the old viewport coordinates while the page scrolls.
+  // Keep an open list anchored to its input. A light poll also covers scrolls that
+  // do not dispatch a scroll event on the window in some embedded browsers.
+  function anchorOpenDropdowns() {
+    document.querySelectorAll('input[role="listbox"][aria-expanded="true"]').forEach((input) => {
+      const block = input.closest(".block");
+      const list = block?.querySelector("ul.options");
+      if (!list) return;
+      const rect = input.getBoundingClientRect();
+      const style = list.style;
+      if (style.bottom && style.bottom !== "auto") {
+        const next = Math.max(0, window.innerHeight - rect.top + 10) + "px";
+        if (style.bottom !== next) style.bottom = next;
+      } else if (style.top && style.top !== "auto") {
+        const next = Math.round(rect.bottom + 10) + "px";
+        if (style.top !== next) style.top = next;
+      }
+    });
+  }
+  setInterval(anchorOpenDropdowns, 100);
+
+  // The API admin page is embedded in an iframe. Let the iframe grow to its content
+  // height so the only scrollbar is the main page scrollbar (no inner scroll residue).
+  function fitApiAdminFrames() {
+    document.querySelectorAll("iframe.studio-api-admin-frame").forEach((frame) => {
+      try {
+        const doc = frame.contentDocument;
+        if (!doc) return;
+        const height = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0);
+        if (height > 0) {
+          const next = height + "px";
+          if (frame.style.height !== next) frame.style.height = next;
+        }
+      } catch (err) {
+        // Cross-origin iframe or detached document: keep the CSS fallback height.
+      }
+    });
+  }
+  setInterval(fitApiAdminFrames, 500);
+
+  // Persist the actually displayed light/dark theme so the native launcher splash can match it.
+  let lastReportedUiTheme = null;
+  function reportUiTheme() {
+    if (!document.body) return;
+    const theme = document.body.classList.contains("dark") ? "dark" : "light";
+    if (theme === lastReportedUiTheme) return;
+    lastReportedUiTheme = theme;
+    try {
+      const form = new FormData();
+      form.append("theme", theme);
+      fetch("/api/v1/ui-theme", { method: "POST", body: form }).catch(() => {});
+    } catch (error) {
+      // Standalone preview pages may not have the Studio API routes.
+    }
+  }
+  function startUiThemeReporting() {
+    reportUiTheme();
+    new MutationObserver(reportUiTheme).observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startUiThemeReporting, { once: true });
+  } else {
+    startUiThemeReporting();
+  }
 })();

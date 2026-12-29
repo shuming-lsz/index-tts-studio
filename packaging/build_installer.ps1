@@ -40,7 +40,7 @@ if (-not $SkipSign) {
 & $iscc @isccArgs
 $code = $LASTEXITCODE
 if ($code -eq 0 -and $isccArgs.Count -gt 1) {
-  $setup = Join-Path (Split-Path -Parent $packaging) 'dist\IndexTTS-Studio-Setup-0.1.3.exe'
+  $setup = Join-Path (Split-Path -Parent $packaging) 'dist\IndexTTS-Studio-Setup-0.1.4.exe'
   & (Join-Path $packaging 'sign_release.ps1') -Path $setup -VerifyOnly
 }
 exit $code
