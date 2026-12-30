@@ -426,6 +426,9 @@ class IndexTTS2:
 
     def split_text_by_tokens(self, text, max_tokens, lang_prefix=""):
         capacity = self.gpt.text_pos_embedding.emb.num_embeddings
+        return self._split_text_with_capacity(text, max_tokens, lang_prefix, capacity)
+
+    def _split_text_with_capacity(self, text, max_tokens, lang_prefix, capacity):
         budget = min(max_tokens, capacity - 2) - self._token_len(lang_prefix)
         budget = max(1, budget)
         if self._token_len(text) <= budget:

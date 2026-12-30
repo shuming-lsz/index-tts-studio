@@ -45,8 +45,10 @@ def test_sync_seed_is_applied_and_absent_means_random(studio, wav_factory, monke
     response = studio.local.post("/api/v1/tts", data=tts_form(ref, seed="424242"))
     assert response.status_code == 200, response.text
     assert seen[-1] == 424242
-    assert studio.local.post("/api/v1/tts", data=tts_form(ref)).status_code == 200
-    assert seen[-1] is None
+    random_response = studio.local.post("/api/v1/tts", data=tts_form(ref))
+    assert random_response.status_code == 200
+    assert 0 <= seen[-1] <= 4294967295
+    assert int(random_response.headers["X-Indextts-Seed"]) == seen[-1]
     # seed is applied through the RNG helper, not forwarded as an infer keyword
     assert "seed" not in studio.tts.calls[-1]
 
@@ -63,6 +65,7 @@ def test_seed_is_validated_and_async_job_forwards_it(studio, wav_factory, monkey
     job = wait_job(studio, created.json()["id"])
     assert job["status"] == "succeeded", job
     assert seen[-1] == 777
+    assert job["result"]["seed"] == 777
 
 
 def test_cross_site_generation_requests_are_rejected(studio, wav_factory):
@@ -125,6 +128,7 @@ def test_webui_wires_seed_input_and_batch_button():
 
     source = (Path(__file__).resolve().parents[2] / "webui.py").read_text(encoding="utf-8")
     assert "seed_input = gr.Number(" in source
-    assert "batch_run_btn.click(gen_batch," in source
+    assert "(batch_run_btn, \"pending\")" in source
+    assert 'api_name="gen_batch"' in source
     assert "seed_input," in source
     assert "def gen_batch(" in source

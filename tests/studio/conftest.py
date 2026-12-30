@@ -67,7 +67,7 @@ class FakeTTS:
 
 
 @pytest.fixture
-def studio(tmp_path):
+def studio(tmp_path, request):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import studio.api as api
@@ -85,6 +85,11 @@ def studio(tmp_path):
     root = tmp_path / "app"
     root.mkdir()
     fake = FakeTTS()
+    family = getattr(request, "param", None)
+    if family:
+        fake.studio_model_family = family
+        fake.model_version = family
+        fake.studio_model_revision = "a" * 40
     app = FastAPI()
     api.register_studio_api(app, fake, root, host="127.0.0.1")
     local = TestClient(app, client=("127.0.0.1", 50000))

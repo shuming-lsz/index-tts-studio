@@ -24,10 +24,16 @@ from urllib.parse import quote, urlsplit
 
 from . import audio_post as studio_audio_post
 from . import folder_picker as studio_folder_picker
+from . import generation as studio_generation
 from . import history as studio_history
 from . import output as studio_output
+from . import output_migration as studio_output_migration
 from . import subtitles as studio_subtitles
 from . import voice as studio_voice
+from .engines import (
+    INDEX_MODELS, KOKORO, KOKORO_VOICES, MAX_VOICE_AVOID, MAX_VOICE_DESCRIPTION, QWEN, QWEN_DESIGN,
+    VOICE_DESIGN_MODELS, languages, model_name, validate_voice_avoid, validate_voice_description,
+)
 from .paths import data_root
 from .runtime import GENERATION_LOCK, apply_seed, inference_slot
 from typing import Any, Optional
@@ -387,9 +393,16 @@ def _parse_vector(raw: Optional[str]) -> Optional[list[float]]:
     return values
 
 
-def _save_upload(upload: UploadFile, folder: Path, stem: str) -> Path:
+def _validate_audio(path: Path, field: str) -> None:
+    try:
+        studio_voice.require_audio(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{field}：{exc}") from exc
+
+
+def _save_upload(upload: UploadFile, folder: Path, stem: str, *, check_audio: bool = True) -> Path:
     suffix = Path(upload.filename or "").suffix.lower()
-    if suffix not in {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".webm"}:
+    if suffix not in studio_voice.AUDIO_EXTENSIONS:
         suffix = ".wav"
     data = upload.file.read(MAX_UPLOAD_BYTES + 1)
     if not data:
@@ -398,6 +411,8 @@ def _save_upload(upload: UploadFile, folder: Path, stem: str) -> Path:
         raise HTTPException(status_code=413, detail="上传音频过大：单文件最多 " + str(MAX_UPLOAD_BYTES // (1024 * 1024)) + " MB。")
     p = folder / (stem + suffix)
     p.write_bytes(data)
+    if check_audio:
+        _validate_audio(p, stem)
     return p
 
 
@@ -426,6 +441,7 @@ def _resolve_file(value: Optional[str], field: str, root: Path) -> Optional[Path
         p = (root / p).resolve()
     if not p.is_file():
         raise HTTPException(status_code=422, detail=field + " does not point to a readable file: " + str(p))
+    _validate_audio(p, field)
     return p
 
 
@@ -568,14 +584,14 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 <tr><td>prompt_audios</td><td>可传多个文件（同一说话人）</td><td>系统先按参考质量启发式评分，自动选最好的一条再用于推理；不是把多条音频一起喂给模型。与 prompt_audio / prompt_audio_path 三选一。</td></tr>
 <tr><td>lang</td><td>ZH / EN / JA / AR / ES，默认 ZH</td><td>朗读语言。</td></tr>
 <tr><td>output_format</td><td>wav / mp3 / flac；留空用默认格式（初始 wav）</td><td>本次输出格式。WAV 无损 · MP3 192 kbps · FLAC 无损压缩。</td></tr>
-<tr><td>output_dir</td><td>string，可选</td><td>本次自定义输出文件夹；留空 = 使用默认输出文件夹。填了只影响这一次，相对路径按安装目录解析。</td></tr>
+<tr><td>output_dir</td><td>string，可选</td><td>本次自定义输出文件夹。留空写入默认输出根目录下的「未归档」。相对路径以数据目录为起点。</td></tr>
 <tr><td>emotion_mode</td><td>same / reference / vector，默认自动</td><td>same：沿用参考音色音频的语气；reference：用 emo_audio 控制情绪；vector：用 8 维向量控制情绪。</td></tr>
 <tr><td>emo_audio</td><td>file</td><td>reference 模式下的情感参考音频；也可用 emo_audio_path。</td></tr>
 <tr><td>emo_vector</td><td>string：JSON 数组或 JSON 对象</td><td>顺序：happy, angry, sad, afraid, disgusted, melancholic, surprised, calm（喜 怒 哀 惧 厌恶 低落 惊喜 平静）。数值 0–1；也可传 {"happy":0.8}。</td></tr>
 <tr><td>emo_alpha</td><td>0–1，默认 0.65</td><td>情感强度，向量模式下也缩放向量强度。建议从 0.65 以内开始；0.7 以上可能改变音高或音色，参考音色与情感参考音域差异大时尤其明显。</td></tr>
 <tr><td>duration_factor</td><td>0.5–2.0，默认 1.0</td><td>时长系数，越大语速越慢。</td></tr>
 <tr><td>可选生成参数</td><td>top_p=0.8, top_k=30, temperature=0.8, num_beams=3, repetition_penalty=10.0, max_mel_tokens=1500, max_text_tokens_per_segment=120, do_sample=true, length_penalty=0</td><td>一般用默认值即可。</td></tr>
-<tr><td>seed</td><td>0–4294967295，可选，默认留空</td><td>随机种子。留空 = 每次随机（原行为）；指定后相同的种子+输入+参数/模型/软件栈可复现同一采样，跨显卡/跨版本不保证逐位一致。</td></tr>
+<tr><td>seed</td><td>0–4294967295，可选，默认留空</td><td>随机种子。留空时抽取新种子，成功后写入本机生成历史；相同的种子、输入、参数和环境可复现同一采样。</td></tr>
 <tr><td>normalize_loudness / trim_silence</td><td>false / false</td><td>可选后期（默认关）：峰值归一化到 −1 dBFS；按 −45 dBFS 阈值裁剪首尾静音并保留 80ms 余量。</td></tr>
 </table>
 
@@ -701,6 +717,12 @@ audio{width:100%;margin-top:12px;display:none}
 #keySecret{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--soft);border:1px solid var(--line);color:var(--accent);font-family:Consolas,"Cascadia Code",monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;display:none}
 #keyMsg{min-height:20px;font-size:12px;color:var(--muted);margin-top:8px;white-space:pre-wrap}
 #keysTable th{white-space:nowrap}
+#outMoveDialog{width:min(560px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:14px;padding:20px;background:var(--card);color:var(--ink)}
+#outMoveDialog::backdrop{background:#17122688}
+#outMoveDialog h2{margin:0 0 8px}#outMoveDialog .field{margin-top:10px}
+#outMovePaths{white-space:pre-wrap;overflow-wrap:anywhere}
+#outMoveGroupList label{display:flex;align-items:center;gap:8px}
+#outMoveGroupList input{width:auto;accent-color:var(--accent)}
 
 @media(max-width:780px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:36px}body{padding:22px 14px 50px}}
 </style></head>
@@ -738,7 +760,7 @@ audio{width:100%;margin-top:12px;display:none}
 <section class="panel">
   <h2>输出设置</h2>
   <div class="field" style="margin-top:12px">
-    <label for="defOutDir">默认输出文件夹（绝对路径）</label>
+    <label for="defOutDir">默认输出根目录（绝对路径）</label>
     <div style="display:flex;gap:10px;align-items:center">
       <input id="defOutDir" placeholder="D:\AI工具\index-tts\data\outputs" autocomplete="off" style="flex:1;min-width:0">
       <button type="button" id="pickOutDirBtn" style="white-space:nowrap">📁 更改</button>
@@ -750,8 +772,28 @@ audio{width:100%;margin-top:12px;display:none}
   </div>
   <div id="outMsg"></div>
   <p class="note" id="outInfo">正在读取输出设置…</p>
-  <p class="note">点「📁 更改」后选文件夹，再点「保存默认输出设置」才会生效。网页 UI 和 API 调用共用这个默认文件夹与默认格式；单次调用可传 <code>output_dir</code> / <code>output_format</code> 临时覆盖，不会改默认。支持 WAV / MP3 / FLAC。</p>
+  <p class="note">工作台和 API 共用输出根目录。API 默认写入「未归档」；可用 <code>output_dir</code> / <code>output_format</code> 指定本次输出。</p>
 </section>
+<dialog id="outMoveDialog" aria-labelledby="outMoveTitle">
+  <h2 id="outMoveTitle">更改默认输出根目录</h2>
+  <p id="outMovePaths" class="note"></p>
+  <div class="field">
+    <label for="outMoveAction">原文件处理方式</label>
+    <select id="outMoveAction">
+      <option value="leave">仅更改保存位置</option><option value="copy">复制成品</option><option value="move">迁移成品</option>
+    </select>
+  </div>
+  <div class="field" id="outMoveScopeField" hidden>
+    <label for="outMoveScope">处理范围</label>
+    <select id="outMoveScope"><option value="all">全部成品</option><option value="selected">指定角色文件夹</option></select>
+  </div>
+  <div id="outMoveGroupList" class="field" hidden></div>
+  <p id="outMoveError" role="status"></p>
+  <div class="actions">
+    <button type="button" id="outMoveCancel">取消</button>
+    <button type="button" id="outMoveApply" class="primary">确认更改</button>
+  </div>
+</dialog>
 <section class="panel">
   <h2>接口入口</h2>
   <div class="endpoint"><span class="url" id="vUrl">…</span><button type="button" id="copyBtn">复制地址</button></div>
@@ -777,6 +819,8 @@ audio{width:100%;margin-top:12px;display:none}
     <div class="field"><label for="testLang">语言</label><select id="testLang"><option value="ZH">ZH · 中文</option><option value="EN">EN · English</option><option value="JA">JA · 日本語</option><option value="AR">AR</option><option value="ES">ES</option></select></div>
     <div class="field"><label for="testVector">情感向量（可留空）</label><input id="testVector" placeholder="[0.8,0,0,0,0,0,0,0] = 喜"></div>
     <div class="field"><label for="testPrompt">本机参考音频路径</label><input id="testPrompt" value="examples/voice_03.wav"></div>
+    <div class="field" hidden><label for="testDescription">音色描述</label><input id="testDescription" maxlength="500" placeholder="温暖、中低音、轻声讲述"></div>
+    <div class="field" hidden><label for="testVoiceAvoid">负面提示词（选填）</label><input id="testVoiceAvoid" maxlength="200" placeholder="鼻音重、尾音拖长"></div>
   </div>
   <div class="row" id="keyRow" style="margin-top:10px"><div class="field"><label for="testKey">API Key（启用鉴权时填写）</label><input id="testKey" type="password" autocomplete="off"></div></div>
   <div class="actions"><button type="button" class="primary" id="testBtn">合成试听</button><span class="note" id="testHint"></span></div>
@@ -796,9 +840,20 @@ async function refresh(){
   try{
     var h=await (await fetch("/api/v1/health",{cache:"no-store"})).json();
     var st=await (await fetch("/api/v1/stats",{cache:"no-store"})).json();
+    if (h.voice_description_supported && !lastHealth?.voice_description_supported) {
+      $("testPrompt").value="";
+      $("testPrompt").placeholder="可留空，仅用文字定制";
+    }
     lastHealth=h;
     $("badge").classList.remove("off"); $("badgeText").textContent="服务在线";
-    $("vModel").textContent="IndexTTS "+h.model_version; $("vDevice").textContent=h.device;
+    $("vModel").textContent=h.model_name || ("IndexTTS "+h.model_version); $("vDevice").textContent=h.device;
+    var selectedLanguage=$("testLang").value;
+    $("testLang").replaceChildren(...h.languages.map(function(code){return new Option(code,code);}));
+    if(h.languages.includes(selectedLanguage)) $("testLang").value=selectedLanguage;
+    $("testPrompt").closest(".field").hidden=!h.accepts_reference_audio;
+    $("testDescription").closest(".field").hidden=!h.voice_description_supported;
+    $("testVoiceAvoid").closest(".field").hidden=!h.voice_description_supported;
+    $("testVector").closest(".field").hidden=!h.emotion_control;
     $("vLow").textContent=h.low_vram?"已开启 · BF16":"未开启"; $("vAuth").textContent=h.api_key_required?"已启用":"未启用";
     $("vUrl").textContent=location.origin+"/api/v1/tts";
     $("vOk").textContent=st.requests_ok; $("vFail").textContent=st.requests_failed;
@@ -826,8 +881,13 @@ $("testBtn").addEventListener("click",async function(){
   $("testBtn").disabled=true; $("testresult").textContent="合成中… 8GB 显存下可能需要 10–60 秒。";
   try{
     var fd=new FormData();
-    fd.append("text",text); fd.append("lang",$("testLang").value); fd.append("prompt_audio_path",$("testPrompt").value.trim());
-    var v=$("testVector").value.trim();
+    fd.append("text",text); fd.append("lang",$("testLang").value);
+    if(lastHealth?.accepts_reference_audio && $("testPrompt").value.trim()) fd.append("prompt_audio_path",$("testPrompt").value.trim());
+    if(lastHealth?.voice_description_supported) {
+      fd.append("voice_description",$("testDescription").value.trim());
+      fd.append("voice_avoid",$("testVoiceAvoid").value.trim());
+    }
+    var v=lastHealth?.emotion_control ? $("testVector").value.trim() : "";
     if(v){ fd.append("emotion_mode","vector"); fd.append("emo_vector",v); } else { fd.append("emotion_mode","same"); }
     var headers={}; var k=$("testKey").value.trim(); if(k)headers["X-API-Key"]=k;
     var started=Date.now();
@@ -930,17 +990,76 @@ $("pickOutDirBtn").addEventListener("click",async function(){
   }catch(e){$("outMsg").textContent="打开文件夹选择窗口失败："+e; $("outMsg").style.color="var(--bad)";}
   finally{this.disabled=false;}
 });
+async function postOutputSettings(path, form){
+  var response=await fetch("/api/v1/admin/output-settings"+path,{method:"POST",body:form});
+  var data=await response.json();
+  if(!response.ok) throw new Error(data.detail || ("HTTP "+response.status));
+  return data;
+}
+async function finishOutputSettings(form){
+  var saved=await postOutputSettings("",form);
+  $("outMsg").textContent=saved.message+" "+saved.resolved_default_output_dir;
+  $("outMsg").style.color="var(--good)";
+  await loadOutputSettings();
+}
+var outputChange=null;
+function updateOutputScope(){
+  var transfer=$("outMoveAction").value!=="leave";
+  $("outMoveScopeField").hidden=!transfer;
+  $("outMoveGroupList").hidden=!transfer || $("outMoveScope").value!=="selected";
+}
+$("outMoveAction").onchange=updateOutputScope;
+$("outMoveScope").onchange=updateOutputScope;
+$("outMoveCancel").onclick=()=>$("outMoveDialog").close();
+$("outMoveDialog").addEventListener("cancel", (event)=>{
+  if($("outMoveApply").disabled) event.preventDefault();
+});
 $("saveOutBtn").addEventListener("click",async function(){
-  this.disabled=true; $("outMsg").textContent="正在保存…"; $("outMsg").style.color="var(--muted)";
+  this.disabled=true;
+  $("outMsg").textContent="";
   try{
-    var fd=new FormData(); fd.append("default_output_dir",$("defOutDir").value.trim()); fd.append("default_output_format",$("defOutFmt").value);
-    var r=await fetch("/api/v1/admin/output-settings",{method:"POST",body:fd});
-    var txt=await r.text(); var d=null; try{d=JSON.parse(txt);}catch(e){}
-    if(!r.ok){$("outMsg").textContent="保存失败："+((d&&d.detail)?d.detail:("HTTP "+r.status));$("outMsg").style.color="var(--bad)";return;}
-    $("outMsg").textContent="已保存默认输出设置："+d.resolved_default_output_dir+"（"+d.default_output_format+"）"; $("outMsg").style.color="var(--good)";
-    await loadOutputSettings();
-  }catch(e){$("outMsg").textContent="保存失败："+e;$("outMsg").style.color="var(--bad)";}
+    var form=new FormData();
+    form.set("default_output_dir",$("defOutDir").value.trim());
+    var planned=await postOutputSettings("/plan",form);
+    form.set("default_output_format",$("defOutFmt").value);
+    form.set("old_output_root",planned.source);
+    if(!planned.changed){await finishOutputSettings(form);return;}
+    outputChange=form;
+    $("outMovePaths").textContent="原目录　"+planned.source+"\n新目录　"+planned.destination
+      +(planned.groups.length?"":"\n"+(planned.notice||"原目录没有可处理的 Studio 成品。"));
+    $("outMoveAction").value="leave";
+    $("outMoveScope").value="all";
+    $("outMoveAction").options[1].disabled=$("outMoveAction").options[2].disabled=!planned.groups.length;
+    $("outMoveGroupList").replaceChildren(...planned.groups.map(group=>{
+      var label=document.createElement("label");
+      var input=document.createElement("input");
+      input.type="checkbox";
+      input.value=group.name;
+      label.append(input,group.name+" · "+group.audio+" 个音频 · "+group.subtitles+" 个字幕");
+      return label;
+    }));
+    $("outMoveError").textContent="";
+    updateOutputScope();
+    $("outMoveDialog").showModal();
+  }catch(e){$("outMsg").textContent="保存失败："+e.message;$("outMsg").style.color="var(--bad)";}
   finally{this.disabled=false;}
+});
+$("outMoveApply").addEventListener("click",async function(){
+  var action=$("outMoveAction").value;
+  var selected=[...$("outMoveGroupList").querySelectorAll("input:checked")];
+  outputChange.set("old_output_action",action);
+  outputChange.delete("old_output_groups");
+  if(action!=="leave" && $("outMoveScope").value==="selected"){
+    if(!selected.length){$("outMoveError").textContent="请至少选择一个角色文件夹。";return;}
+    selected.forEach(input=>outputChange.append("old_output_groups",input.value));
+  }
+  this.disabled=$("outMoveCancel").disabled=true;
+  $("outMoveError").textContent="正在处理…";
+  try{
+    await finishOutputSettings(outputChange);
+    $("outMoveDialog").close();
+  }catch(e){$("outMoveError").textContent="保存失败："+e.message;}
+  finally{this.disabled=$("outMoveCancel").disabled=false;}
 });
 loadOutputSettings();
 refresh(); setInterval(refresh,3000); loadKeys();
@@ -959,6 +1078,40 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
     studio_data.mkdir(parents=True, exist_ok=True)
     loopback_only = str(host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
     gpt_cfg = getattr(getattr(tts, "cfg", None), "gpt", None)
+    model_family = getattr(tts, "studio_model_family", "2.5")
+    model_revision = getattr(tts, "studio_model_revision", None)
+    language_codes = languages(model_family)
+    voice_design_supported = model_family in VOICE_DESIGN_MODELS
+    accepts_reference = model_family not in (KOKORO, QWEN_DESIGN)
+    clone_required = accepts_reference and not voice_design_supported
+    duration_control = model_family in {"2.5", KOKORO}
+
+    def validate_voice_options(mode, voice, ref_text, has_reference, description, avoid):
+        if model_family not in INDEX_MODELS and mode != "same":
+            raise HTTPException(status_code=422, detail="当前模型仅支持 emotion_mode=same。")
+        if model_family == KOKORO and (voice not in KOKORO_VOICES or has_reference):
+            raise HTTPException(status_code=422, detail="Kokoro 使用 voice 预设音色字段。请检查音色名称并省略参考录音。")
+        if model_family == QWEN_DESIGN and has_reference:
+            raise HTTPException(status_code=422, detail="Qwen3-TTS VoiceDesign 使用文字描述，请省略参考录音。")
+        if ref_text and model_family != QWEN:
+            raise HTTPException(status_code=422, detail="ref_text 当前用于 Qwen3-TTS 0.6B Base。")
+        if voice != "af_heart" and model_family != KOKORO:
+            raise HTTPException(status_code=422, detail="voice 当前用于 Kokoro 预设音色。")
+        if voice_design_supported:
+            try:
+                return validate_voice_description(description, has_reference), validate_voice_avoid(avoid)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if (description or "").strip():
+            raise HTTPException(status_code=422, detail="voice_description 用于音色定制模型。")
+        if (avoid or "").strip():
+            raise HTTPException(status_code=422, detail="voice_avoid 用于音色定制模型。")
+        return None, ""
+
+    def infer_with_active_model(inference):
+        if model_family == "2":
+            inference = {key: value for key, value in inference.items() if key not in ("lang", "duration_factor")}
+        return tts.infer(**inference)
 
     def _configured_limit(name: str, fallback: int) -> int:
         try:
@@ -994,10 +1147,20 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             "status": "ok",
             "service": "IndexTTS 2.5",
             "model_version": getattr(tts, "model_version", None),
+            "model_ready": True,
+            "model_revision": model_revision,
+            "duration_control": duration_control,
+            "model_name": model_name(model_family),
+            "requires_reference_audio": clone_required,
+            "accepts_reference_audio": accepts_reference,
+            "voice_description_supported": voice_design_supported,
+            "emotion_control": model_family in INDEX_MODELS,
+            "ref_text_supported": model_family == QWEN,
+            "preset_voices": KOKORO_VOICES if model_family == KOKORO else {},
             "device": str(getattr(tts, "device", "unknown")),
             "low_vram": bool(getattr(tts, "low_vram", False)),
-            "sample_rate": 22050,
-            "languages": list(LANG_CODES),
+            "sample_rate": getattr(tts, "sample_rate", 22050),
+            "languages": list(language_codes),
             "emotion_dimensions": list(EMO_NAMES),
             "api_key_required": _auth_required(),
             "env_key_active": bool(_env_key()),
@@ -1164,15 +1327,32 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
     @app.post("/api/v1/admin/output-settings")
     def set_output_settings(request: Request,
                             default_output_dir: str = Form(...),
-                            default_output_format: str = Form(...)) -> dict:
+                            default_output_format: str = Form(...),
+                            old_output_action: str = Form("leave"),
+                            old_output_groups: Optional[list[str]] = Form(None),
+                            old_output_root: Optional[str] = Form(None)) -> dict:
         _require_admin(request)
         try:
-            studio_output.save_settings(studio_data, default_output_dir, default_output_format)
-        except ValueError as exc:
+            if old_output_action in {"copy", "move"} and old_output_root is None:
+                raise ValueError("请先读取原输出目录和可处理的文件夹。")
+            updated = studio_output_migration.change_settings(
+                studio_data, default_output_dir, default_output_format, action=old_output_action,
+                groups=old_output_groups, expected_source=old_output_root,
+            )
+        except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         result = studio_output.describe_settings(studio_data)
         result["ok"] = True
+        result["message"] = studio_output_migration.result_message(updated, old_output_action)
         return result
+
+    @app.post("/api/v1/admin/output-settings/plan")
+    def plan_output_settings(request: Request, default_output_dir: str = Form(...)) -> dict:
+        _require_admin(request)
+        try:
+            return studio_output_migration.plan(studio_data, default_output_dir)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/v1/admin/pick-folder")
     def admin_pick_folder(request: Request, initial: str = Form("")) -> dict:
@@ -1183,6 +1363,30 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             raise HTTPException(status_code=500, detail="无法打开文件夹选择窗口：" + str(exc)[:300])
         return {"ok": True, "path": chosen or ""}
 
+    def archive_generation_inputs(inference, fmt, normalize_loudness, trim_silence):
+        try:
+            model = getattr(tts, "model_version", None) or "2.5"
+            snapshot = studio_generation.capture(
+                studio_data, model, inference, fmt, normalize_loudness, trim_silence, revision=model_revision,
+            )
+            stored = studio_generation.restore(studio_data, snapshot, model, inference["text"], revision=model_revision)
+            inference.update(stored)
+            return snapshot
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            print("[Studio API] reference archive failed: " + repr(exc), flush=True)
+            return None
+
+    def record_api_generation(source, inference, mode, fmt, output, seed, snapshot, **metadata):
+        try:
+            studio_history.add_entry(studio_data, {
+                "source": source, "text": inference["text"], "lang": inference["lang"],
+                "mode": mode, "duration_factor": inference["duration_factor"],
+                "output_format": fmt, "output": str(output), "seed": seed,
+                "settings": snapshot, **metadata,
+            })
+        except (OSError, ValueError, TypeError) as exc:
+            print("[Studio API] history write failed: " + repr(exc), flush=True)
+
     @app.post("/api/v1/tts", summary="用参考音色合成语音（返回 WAV/MP3/FLAC）")
     def synthesize(
         request: Request,
@@ -1190,7 +1394,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         prompt_audio: Optional[UploadFile] = File(None, description="参考音色音频文件；和 prompt_audio_path 二选一"),
         prompt_audio_path: Optional[str] = Form(None, description="本机上的参考音频路径；和 prompt_audio 二选一"),
         prompt_audios: Optional[list[UploadFile]] = File(None, description="多个参考音频文件（同一说话人）；系统自动评分并选最佳的一条"),
-        lang: str = Form("ZH", description="ZH / EN / JA / AR / ES"),
+        lang: str = Form("", description="根据 /health 查询模型支持的语言"),
+        voice: str = Form("af_heart", description="Kokoro 预设音色"),
+        ref_text: Optional[str] = Form(None, max_length=2000, description="Qwen3-TTS 的参考录音原文"),
+        voice_description: Optional[str] = Form(None, max_length=MAX_VOICE_DESCRIPTION, description="音色定制模型使用的自然语言描述"),
+        voice_avoid: Optional[str] = Form(None, max_length=MAX_VOICE_AVOID, description="音色定制时希望避免的声音特征"),
         output_format: Optional[str] = Form(None, description="wav / mp3 / flac；留空用设置里的默认格式"),
         output_dir: Optional[str] = Form(None, description="本次输出文件夹；留空用默认输出文件夹"),
         emotion_mode: Optional[str] = Form(None, description="same / reference / vector；留空自动判断"),
@@ -1222,9 +1430,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             raise HTTPException(status_code=422, detail="text 不能为空。")
         if len(text) > MAX_TEXT_CHARS:
             raise HTTPException(status_code=413, detail="text 过长：最多 " + str(MAX_TEXT_CHARS) + " 个字符。")
-        lang = (lang or "ZH").strip().upper()
-        if lang not in LANG_CODES:
-            raise HTTPException(status_code=422, detail="lang 必须是 ZH / EN / JA / AR / ES 之一。")
+        lang = (lang or language_codes[0]).strip().upper()
+        if lang not in language_codes:
+            raise HTTPException(status_code=422, detail="当前模型支持的 lang：" + " / ".join(language_codes))
+        if not duration_control and duration_factor != 1.0:
+            raise HTTPException(status_code=422, detail="当前模型要求 duration_factor=1.0。")
         if not (0.5 <= duration_factor <= 2.0):
             raise HTTPException(status_code=422, detail="duration_factor 必须在 0.5 到 2.0 之间。")
         if not (0.0 <= emo_alpha <= 1.0):
@@ -1241,7 +1451,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         try:
-            final_path = studio_output.make_output_path(studio_data, output_dir, fmt)
+            folder = studio_output.result_directory(studio_data, output_dir)
+            studio_output.resolve_output_dir(studio_data, str(folder))
         except Exception as exc:
             raise HTTPException(status_code=422, detail="输出文件夹无效：" + str(exc))
 
@@ -1261,7 +1472,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         if mode == "reference" and emo_audio is None and not (emo_audio_path and emo_audio_path.strip()):
             raise HTTPException(status_code=422, detail="emotion_mode=reference 时必须提供 emo_audio 或 emo_audio_path。")
         multi_prompt = list(prompt_audios or [])
-        if prompt_audio is None and not multi_prompt and not (prompt_audio_path and prompt_audio_path.strip()):
+        has_reference = bool(prompt_audio is not None or multi_prompt or (prompt_audio_path or "").strip())
+        voice_description, voice_avoid = validate_voice_options(
+            mode, voice, ref_text, has_reference, voice_description, voice_avoid,
+        )
+        if clone_required and not has_reference:
             raise HTTPException(status_code=422, detail="请提供 prompt_audio、prompt_audios 多个文件，或 prompt_audio_path 本机路径。")
         prompt_headers = {}
 
@@ -1271,7 +1486,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 if multi_prompt:
                     candidates = []
                     for ci, up in enumerate(multi_prompt):
-                        cp = _save_upload(up, tdir, "candidate_" + str(ci + 1))
+                        cp = _save_upload(up, tdir, "candidate_" + str(ci + 1), check_audio=False)
                         ci_info = studio_voice.analyze_audio(cp)
                         if ci_info.get("ok"):
                             candidates.append((float(ci_info.get("score", 0)), ci, cp, ci_info, up.filename or cp.name))
@@ -1286,12 +1501,14 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                     prompt_path = _save_upload(prompt_audio, tdir, "prompt")
                     prompt_headers["X-Indextts-Prompt-Count"] = "1"
                     prompt_headers["X-Indextts-Prompt"] = quote(str(prompt_audio.filename or prompt_path.name), safe="")
-                else:
+                elif has_reference:
                     prompt_path = _resolve_file(prompt_audio_path, "prompt_audio_path", root)
                     prompt_headers["X-Indextts-Prompt-Count"] = "1"
                     if prompt_path is not None:
                         prompt_headers["X-Indextts-Prompt"] = quote(str(prompt_path.name), safe="")
-                if prompt_path is None:
+                else:
+                    prompt_path = None
+                if clone_required and prompt_path is None:
                     raise HTTPException(status_code=422, detail="缺少参考音色音频。")
 
                 emo_path: Optional[Path] = None
@@ -1311,34 +1528,42 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 output_path = tdir / "result.wav"
                 wav_temp = output_path
                 started = time.time()
-                # inference_slot owns both the lock and the shared progress
-                # attribute; don't write tts.gr_progress outside this block.
+                inference = dict(
+                    spk_audio_prompt=str(prompt_path) if prompt_path else None,
+                    text=text,
+                    output_path=str(output_path),
+                    lang=lang,
+                    emo_audio_prompt=str(emo_path) if emo_path is not None else None,
+                    emo_alpha=float(emo_alpha),
+                    emo_vector=vec if mode == "vector" else None,
+                    use_emo_text=False,
+                    emo_text=None,
+                    use_random=False,
+                    verbose=False,
+                    max_text_tokens_per_segment=int(max_text_tokens_per_segment),
+                    duration_factor=float(duration_factor),
+                    do_sample=bool(do_sample),
+                    top_p=float(top_p),
+                    top_k=(int(top_k) if int(top_k) > 0 else None),
+                    temperature=float(temperature),
+                    length_penalty=float(length_penalty),
+                    num_beams=int(num_beams),
+                    repetition_penalty=float(repetition_penalty),
+                    max_mel_tokens=int(max_mel_tokens),
+                )
+                if model_family == KOKORO:
+                    inference["voice"] = voice
+                elif model_family == QWEN:
+                    inference["ref_text"] = ref_text
+                elif voice_design_supported:
+                    inference["voice_description"] = voice_description
+                    inference["voice_avoid"] = voice_avoid
+                snapshot = archive_generation_inputs(inference, fmt, normalize_loudness, trim_silence)
+                effective_seed = studio_generation.resolve_seed(seed)
                 with inference_slot(tts, None):
                     try:
-                        apply_seed(seed)
-                        tts.infer(
-                            spk_audio_prompt=str(prompt_path),
-                            text=text,
-                            output_path=str(output_path),
-                            lang=lang,
-                            emo_audio_prompt=str(emo_path) if emo_path is not None else None,
-                            emo_alpha=float(emo_alpha),
-                            emo_vector=vec if mode == "vector" else None,
-                            use_emo_text=False,
-                            emo_text=None,
-                            use_random=False,
-                            verbose=False,
-                            max_text_tokens_per_segment=int(max_text_tokens_per_segment),
-                            duration_factor=float(duration_factor),
-                            do_sample=bool(do_sample),
-                            top_p=float(top_p),
-                            top_k=(int(top_k) if int(top_k) > 0 else None),
-                            temperature=float(temperature),
-                            length_penalty=float(length_penalty),
-                            num_beams=int(num_beams),
-                            repetition_penalty=float(repetition_penalty),
-                            max_mel_tokens=int(max_mel_tokens),
-                        )
+                        apply_seed(effective_seed)
+                        infer_with_active_model(inference)
                     except Exception as exc:
                         print("[Studio API] inference failed: " + repr(exc), flush=True)
                         raise HTTPException(status_code=500, detail="IndexTTS inference failed: " + str(exc)[:500])
@@ -1351,33 +1576,32 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                         raise HTTPException(status_code=500, detail="音频后期处理失败: " + str(exc)[:300])
                 if not output_path.is_file() or output_path.stat().st_size < 100:
                     raise HTTPException(status_code=500, detail="IndexTTS did not produce an output WAV.")
-                try:
-                    studio_output.export_audio(wav_temp, final_path, fmt)
-                except Exception as exc:
-                    raise HTTPException(status_code=500, detail="输出文件保存失败: " + str(exc)[:500])
-                data = final_path.read_bytes()
                 seconds = None
                 try:
                     with wave.open(str(output_path), "rb") as wf:
                         seconds = wf.getnframes() / float(wf.getframerate())
                 except Exception:
                     pass
-                elapsed = time.time() - started
+                with studio_output.OUTPUT_LOCK:
+                    try:
+                        final_path = studio_output.make_output_path(studio_data, output_dir, fmt)
+                        studio_output.export_audio(wav_temp, final_path, fmt)
+                    except Exception as exc:
+                        raise HTTPException(status_code=500, detail="输出文件保存失败: " + str(exc)[:500])
+                    data = final_path.read_bytes()
+                    elapsed = time.time() - started
+                    record_api_generation(
+                        "api", inference, mode, fmt, final_path, effective_seed, snapshot,
+                        audio_seconds=seconds, elapsed_seconds=round(elapsed, 2),
+                    )
                 print("[Studio API] text_chars=" + str(len(text)) + " audio_sec=" + (str(round(seconds, 2)) if seconds else "?") + " elapsed_sec=" + str(round(elapsed, 1)), flush=True)
                 _record_call(len(text), lang, mode, seconds, elapsed)
-                try:
-                    studio_history.add_entry(studio_data, {
-                        "source": "api", "text": text, "lang": lang, "mode": mode,
-                        "duration_factor": float(duration_factor), "output_format": fmt,
-                        "output": str(final_path), "audio_seconds": seconds, "elapsed_seconds": round(elapsed, 2),
-                    })
-                except Exception as exc:
-                    print("[Studio API] history write failed: " + repr(exc), flush=True)
                 headers = {
                     "Content-Disposition": 'inline; filename="indextts-api.' + fmt + '"',
                     "Cache-Control": "no-store",
                     "X-Indextts-Elapsed": str(round(elapsed, 2)),
                     "X-Indextts-Format": fmt,
+                    "X-Indextts-Seed": str(effective_seed),
                     "X-Indextts-File": quote(str(final_path), safe=""),
                 }
                 if seconds is not None:
@@ -1423,32 +1647,44 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         wav_path = work_dir / "result.wav"
         fmt = str(payload["output_format"])
         try:
+            inference = dict(
+                spk_audio_prompt=payload["prompt_path"],
+                text=str(payload["text"]),
+                output_path=str(wav_path),
+                lang=str(payload["lang"]),
+                emo_audio_prompt=(str(payload["emo_audio_path"]) if payload.get("emo_audio_path") else None),
+                emo_alpha=float(payload["emo_alpha"]),
+                emo_vector=(list(payload["emo_vector"]) if payload.get("emo_vector") is not None else None),
+                use_emo_text=False,
+                emo_text=None,
+                use_random=False,
+                verbose=False,
+                max_text_tokens_per_segment=int(payload["max_text_tokens_per_segment"]),
+                duration_factor=float(payload["duration_factor"]),
+                do_sample=bool(payload["do_sample"]),
+                top_p=float(payload["top_p"]),
+                top_k=(int(payload["top_k"]) if int(payload["top_k"]) > 0 else None),
+                temperature=float(payload["temperature"]),
+                length_penalty=float(payload["length_penalty"]),
+                num_beams=int(payload["num_beams"]),
+                repetition_penalty=float(payload["repetition_penalty"]),
+                max_mel_tokens=int(payload["max_mel_tokens"]),
+            )
+            if model_family == KOKORO:
+                inference["voice"] = payload["voice"]
+            elif model_family == QWEN:
+                inference["ref_text"] = payload["ref_text"]
+            elif voice_design_supported:
+                inference["voice_description"] = payload["voice_description"]
+                inference["voice_avoid"] = payload.get("voice_avoid", "")
+            snapshot = archive_generation_inputs(
+                inference, fmt, payload.get("normalize_loudness"), payload.get("trim_silence"),
+            )
+            effective_seed = studio_generation.resolve_seed(payload.get("seed"))
             progress(0.01, "等待 GPU")
             with inference_slot(tts, progress):
-                apply_seed(payload.get("seed"))
-                tts.infer(
-                    spk_audio_prompt=str(payload["prompt_path"]),
-                    text=str(payload["text"]),
-                    output_path=str(wav_path),
-                    lang=str(payload["lang"]),
-                    emo_audio_prompt=(str(payload["emo_audio_path"]) if payload.get("emo_audio_path") else None),
-                    emo_alpha=float(payload["emo_alpha"]),
-                    emo_vector=(list(payload["emo_vector"]) if payload.get("emo_vector") is not None else None),
-                    use_emo_text=False,
-                    emo_text=None,
-                    use_random=False,
-                    verbose=False,
-                    max_text_tokens_per_segment=int(payload["max_text_tokens_per_segment"]),
-                    duration_factor=float(payload["duration_factor"]),
-                    do_sample=bool(payload["do_sample"]),
-                    top_p=float(payload["top_p"]),
-                    top_k=(int(payload["top_k"]) if int(payload["top_k"]) > 0 else None),
-                    temperature=float(payload["temperature"]),
-                    length_penalty=float(payload["length_penalty"]),
-                    num_beams=int(payload["num_beams"]),
-                    repetition_penalty=float(payload["repetition_penalty"]),
-                    max_mel_tokens=int(payload["max_mel_tokens"]),
-                )
+                apply_seed(effective_seed)
+                infer_with_active_model(inference)
             if payload.get("normalize_loudness") or payload.get("trim_silence"):
                 studio_audio_post.postprocess_wav(
                     wav_path, normalize=bool(payload.get("normalize_loudness")),
@@ -1456,28 +1692,26 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             if not wav_path.is_file() or wav_path.stat().st_size < 100:
                 raise RuntimeError("IndexTTS did not produce an output WAV.")
             progress(0.95, "导出音频")
-            final_path = studio_output.make_output_path(studio_data, payload.get("output_dir"), fmt)
-            studio_output.export_audio(wav_path, final_path, fmt)
             seconds = None
             try:
                 with wave.open(str(wav_path), "rb") as wf:
                     seconds = wf.getnframes() / float(wf.getframerate())
             except Exception:
                 pass
-            elapsed = time.time() - started
+            with studio_output.OUTPUT_LOCK:
+                final_path = studio_output.make_output_path(studio_data, payload.get("output_dir"), fmt)
+                studio_output.export_audio(wav_path, final_path, fmt)
+                elapsed = time.time() - started
+                record_api_generation(
+                    "job", inference, payload["mode"], fmt, final_path, effective_seed, snapshot,
+                    job_id=job_id, audio_seconds=None if seconds is None else round(seconds, 2),
+                    elapsed_seconds=round(elapsed, 2),
+                )
             _record_call(len(str(payload["text"])), str(payload["lang"]), str(payload.get("mode", "")), seconds, elapsed)
-            try:
-                studio_history.add_entry(studio_data, {
-                    "source": "job", "job_id": job_id, "text": str(payload["text"]), "lang": str(payload["lang"]),
-                    "mode": str(payload.get("mode", "")), "duration_factor": float(payload["duration_factor"]),
-                    "output_format": fmt, "output": str(final_path), "audio_seconds": (None if seconds is None else round(seconds, 2)),
-                    "elapsed_seconds": round(elapsed, 2),
-                })
-            except Exception as exc:
-                print("[Studio API] history write failed: " + repr(exc), flush=True)
             print("[Studio API] job " + job_id + " done: text_chars=" + str(len(str(payload["text"]))) + " elapsed_sec=" + str(round(elapsed, 1)), flush=True)
             return {
                 "format": fmt,
+                "seed": effective_seed,
                 "filename": final_path.name,
                 "audio_seconds": None if seconds is None else round(seconds, 2),
                 "elapsed_seconds": round(elapsed, 2),
@@ -1509,7 +1743,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         prompt_audio: Optional[UploadFile] = File(None),
         prompt_audio_path: Optional[str] = Form(None),
         prompt_audios: Optional[list[UploadFile]] = File(None),
-        lang: str = Form("ZH"),
+        lang: str = Form(""),
+        voice: str = Form("af_heart"),
+        ref_text: Optional[str] = Form(None, max_length=2000),
+        voice_description: Optional[str] = Form(None, max_length=MAX_VOICE_DESCRIPTION),
+        voice_avoid: Optional[str] = Form(None, max_length=MAX_VOICE_AVOID, description="音色定制时希望避免的声音特征"),
         output_format: Optional[str] = Form(None),
         output_dir: Optional[str] = Form(None),
         emotion_mode: Optional[str] = Form(None),
@@ -1541,9 +1779,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             raise HTTPException(status_code=422, detail="text 不能为空。")
         if len(text) > MAX_TEXT_CHARS:
             raise HTTPException(status_code=413, detail="text 过长：最多 " + str(MAX_TEXT_CHARS) + " 个字符。")
-        lang = (lang or "ZH").strip().upper()
-        if lang not in LANG_CODES:
-            raise HTTPException(status_code=422, detail="lang 必须是 ZH / EN / JA / AR / ES 之一。")
+        lang = (lang or language_codes[0]).strip().upper()
+        if lang not in language_codes:
+            raise HTTPException(status_code=422, detail="当前模型支持的 lang：" + " / ".join(language_codes))
+        if not duration_control and duration_factor != 1.0:
+            raise HTTPException(status_code=422, detail="当前模型要求 duration_factor=1.0。")
         if not (0.5 <= duration_factor <= 2.0):
             raise HTTPException(status_code=422, detail="duration_factor 必须在 0.5 到 2.0 之间。")
         if not (0.0 <= emo_alpha <= 1.0):
@@ -1556,7 +1796,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         settings = studio_output.load_settings(studio_data)
         try:
             fmt = studio_output.normalize_format(output_format or settings.get("default_output_format", "wav"))
-            studio_output.resolve_output_dir(studio_data, output_dir)
+            folder = studio_output.result_directory(studio_data, output_dir)
+            studio_output.resolve_output_dir(studio_data, str(folder))
         except Exception as exc:
             raise HTTPException(status_code=422, detail="输出设置无效：" + str(exc))
 
@@ -1576,7 +1817,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         if mode == "reference" and emo_audio is None and not (emo_audio_path and emo_audio_path.strip()):
             raise HTTPException(status_code=422, detail="emotion_mode=reference 时必须提供 emo_audio 或 emo_audio_path。")
         multi_prompt = list(prompt_audios or [])
-        if prompt_audio is None and not multi_prompt and not (prompt_audio_path and prompt_audio_path.strip()):
+        has_reference = bool(prompt_audio is not None or multi_prompt or (prompt_audio_path or "").strip())
+        voice_description, voice_avoid = validate_voice_options(
+            mode, voice, ref_text, has_reference, voice_description, voice_avoid,
+        )
+        if clone_required and not has_reference:
             raise HTTPException(status_code=422, detail="请提供 prompt_audio、prompt_audios 或多个文件，或 prompt_audio_path 本机路径。")
         if mode == "vector" and hasattr(tts, "normalize_emo_vec"):
             vec = list(tts.normalize_emo_vec(vec, apply_bias=True))
@@ -1587,7 +1832,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             if multi_prompt:
                 candidates = []
                 for ci, up in enumerate(multi_prompt):
-                    cp = _save_upload(up, job_dir, "candidate_" + str(ci + 1))
+                    cp = _save_upload(up, job_dir, "candidate_" + str(ci + 1), check_audio=False)
                     ci_info = studio_voice.analyze_audio(cp)
                     if ci_info.get("ok"):
                         candidates.append((float(ci_info.get("score", 0)), ci, cp, up.filename or cp.name))
@@ -1597,9 +1842,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 prompt_path = best[2]
             elif prompt_audio is not None:
                 prompt_path = _save_upload(prompt_audio, job_dir, "prompt")
-            else:
+            elif has_reference:
                 prompt_path = _resolve_file(prompt_audio_path, "prompt_audio_path", root)
-            if prompt_path is None:
+            else:
+                prompt_path = None
+            if clone_required and prompt_path is None:
                 raise HTTPException(status_code=422, detail="缺少参考音色音频。")
             emo_path: Optional[Path] = None
             if mode == "reference":
@@ -1608,7 +1855,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 else:
                     emo_path = _resolve_file(emo_audio_path, "emo_audio_path", root)
             payload = {
-                "text": text, "lang": lang, "mode": mode, "prompt_path": str(prompt_path),
+                "text": text, "lang": lang, "mode": mode,
+                "prompt_path": str(prompt_path) if prompt_path else None, "voice": voice, "ref_text": ref_text,
+                "voice_description": voice_description,
+                "voice_avoid": voice_avoid,
                 "emo_audio_path": (str(emo_path) if emo_path is not None else None),
                 "emo_vector": (list(vec) if mode == "vector" and vec is not None else None),
                 "emo_alpha": float(emo_alpha), "duration_factor": float(duration_factor),
@@ -1623,7 +1873,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             }
             summary = {
                 "text_chars": len(text), "preview": text[:60], "lang": lang, "mode": mode,
-                "output_format": fmt, "prompt": prompt_path.name,
+                "output_format": fmt,
+                "prompt": prompt_path.name if prompt_path else voice if model_family == KOKORO else "文字描述",
             }
             try:
                 job = _JOB_QUEUE.submit(payload, summary)
@@ -1671,13 +1922,15 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         if snap["status"] != "succeeded":
             raise HTTPException(status_code=409, detail="任务还没有成功完成，当前状态：" + snap["status"])
         raw = _JOB_QUEUE.raw_result(job_id) or {}
-        path = Path(str(raw.get("_file", "")))
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail="任务输出文件不存在。")
+        with studio_output.OUTPUT_LOCK:
+            path = studio_output.relocated_path(studio_data, str(raw.get("_file", "")))
+            if not path.is_file():
+                raise HTTPException(status_code=404, detail="任务输出文件不存在。")
+            data = path.read_bytes()
         fmt = str(raw.get("format", "wav"))
         media_type = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}.get(fmt, "application/octet-stream")
         headers = {
-            "Content-Disposition": 'inline; filename="' + str(raw.get("filename", "indextts-job." + fmt)) + '"',
+            "Content-Disposition": 'inline; filename="' + path.name + '"',
             "Cache-Control": "no-store",
             "X-Indextts-Format": fmt,
         }
@@ -1685,7 +1938,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             headers["X-Indextts-Seconds"] = str(raw["audio_seconds"])
         if raw.get("elapsed_seconds") is not None:
             headers["X-Indextts-Elapsed"] = str(raw["elapsed_seconds"])
-        return Response(content=path.read_bytes(), media_type=media_type, headers=headers)
+        return Response(content=data, media_type=media_type, headers=headers)
 
     @app.post("/api/v1/subtitles", summary="用本机 Whisper 为音频生成 SRT 字幕")
     def create_subtitles(

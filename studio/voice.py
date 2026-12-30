@@ -18,6 +18,32 @@ from pathlib import Path
 from typing import Any
 
 
+AUDIO_EXTENSIONS = (
+    ".wav", ".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".aac",
+    ".webm", ".aif", ".aiff", ".wma", ".amr",
+)
+
+
+def require_audio(path: str | Path) -> None:
+    """Read a small audio sample using the same decoders as model input."""
+    import audioread
+    import soundfile
+
+    try:
+        with soundfile.SoundFile(str(path)) as audio:
+            if audio.read(1).size:
+                return
+    except (OSError, RuntimeError):
+        # Match librosa's fallback for formats libsndfile cannot read.
+        try:
+            with audioread.audio_open(str(path)) as audio:
+                if next(iter(audio), b""):
+                    return
+        except (OSError, audioread.DecodeError):
+            pass
+    raise ValueError("请选择可读取的音频文件（如 WAV、MP3 或 FLAC）。")
+
+
 def _lib_path(root: str | Path) -> Path:
     return Path(root) / "voice-library.json"
 
@@ -171,7 +197,7 @@ def add_files(root: str | Path, files: list, names: list[str] | None = None) -> 
                 results.append({"name": name, "status": "failed", "message": info.get("error", "无法解析")})
                 continue
             ext = src.suffix.lower()
-            if ext not in {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".webm"}:
+            if ext not in AUDIO_EXTENSIONS:
                 ext = ".wav"
             existing_ids = {str(x.get("id", "")) for x in lib.get("items", [])}
             item_id = "voice_" + secrets.token_hex(4)

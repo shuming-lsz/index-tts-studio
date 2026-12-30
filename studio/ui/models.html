@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型管理 · IndexTTS Studio</title>
+<script>
+  (() => {
+    const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+    const preferenceKey = "indextts.display-theme";
+    const page = document.documentElement;
+    if (window !== window.top) {
+      // The workbench also reapplies its active theme on load and theme changes.
+      const workbench = window.parent.document.body;
+      page.dataset.studioTheme = workbench?.classList.contains("dark") ? "dark" : "light";
+      return;
+    }
+    function syncTheme() {
+      let preference;
+      try {
+        preference = localStorage.getItem(preferenceKey);
+      } catch {
+        // The system color scheme is available without browser storage.
+      }
+      page.dataset.studioTheme =
+        preference === "light" || preference === "dark" ? preference : (systemTheme.matches ? "dark" : "light");
+    }
+    syncTheme();
+    systemTheme.addEventListener("change", syncTheme);
+    window.addEventListener("storage", (event) => {
+      if (event.key === preferenceKey || event.key === null) syncTheme();
+    });
+  })();
+</script>
+<link rel="stylesheet" href="/models/theme.css">
+<style>
+  :root { color-scheme: light; }
+  :root[data-studio-theme="dark"] { color-scheme: dark; }
+  html { background: var(--studio-page); color: var(--studio-ink); }
+  body { margin: 0; font: 14px/1.65 "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }
+  main { max-width: 860px; padding: 24px clamp(16px, 4vw, 36px); margin: auto; }
+  h1 { margin: 4px 0 12px; line-height: 1.25; font-size: clamp(23px, 4vw, 32px); }
+  h2 { font-size: 18px; margin: 0; }
+  h3 { font-size: 16px; margin: 0; }
+  p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  a { color: var(--studio-accent); text-underline-offset: .15em; }
+  .download-location, .summary, .card { border-radius: 10px; border: 1px solid var(--studio-line); padding: 14px 16px; }
+  .download-location {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px;
+    margin-bottom: 12px; background: var(--studio-card);
+  }
+  .download-location strong { white-space: nowrap; font-weight: 650; }
+  .download-location code {
+    flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere;
+    color: var(--studio-muted); font: 13px/1.6 "Cascadia Code", Consolas, monospace;
+    user-select: all;
+  }
+  .summary { background: var(--studio-input); margin-bottom: 16px; }
+  #design-assessment { border-inline-start: 3px solid var(--studio-accent); }
+  #design-assessment h2 { margin-bottom: 8px; }
+  #design-assessment [data-grade="supported"] { color: var(--studio-active); }
+  #design-assessment [data-grade="unsupported"] { color: var(--studio-error); }
+  .summary p:last-child, .card p:last-child { margin-bottom: 0; }
+  .model-group + .model-group { margin-top: 24px; }
+  .model-group > h2 { margin-bottom: 10px; }
+  .model-group + .model-group > h2 { border-top: 1px solid var(--studio-line); padding-top: 16px; }
+  .card { margin-bottom: 12px; background: var(--studio-card); }
+  .card header, .actions, .version { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .card header { justify-content: space-between; margin-bottom: 8px; }
+  .actions { margin-block: 10px; }
+  .version { justify-content: space-between; border-top: 1px solid var(--studio-line); padding-block: 7px; }
+  button {
+    background: var(--studio-card); color: var(--studio-ink); border: 1px solid var(--studio-control-line);
+    border-radius: 6px; font: inherit; padding: 4px 10px; cursor: pointer;
+  }
+  button:hover:enabled { background: var(--studio-accent-soft); border-color: var(--studio-control-hover); }
+  button.primary { background: var(--studio-primary); border-color: var(--studio-primary); color: #fff; font-weight: 650; }
+  button.primary:hover:enabled { background: var(--studio-primary-hover); border-color: var(--studio-primary-hover); }
+  button:disabled {
+    background: var(--studio-disabled-fill); border-color: var(--studio-disabled-line);
+    color: var(--studio-disabled-ink); cursor: default;
+  }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--studio-focus); outline-offset: 2px; }
+  .quiet { color: var(--studio-muted); }
+  .error { color: var(--studio-error); }
+  [hidden] { display: none !important; }
+  .page-header, .transfer-heading, .transfer-progress-label {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px 16px;
+  }
+  .page-header { margin-bottom: 14px; }
+  .page-header h1, .transfer-heading p { margin: 0; }
+  #transfer-tabs, .transfer-steps {
+    display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none;
+  }
+  #transfer-tabs { margin-bottom: 16px; }
+  #transfer-tabs button[aria-pressed="true"] { background: var(--studio-accent-soft); border-color: var(--studio-focus); }
+  .transfer-card { padding: clamp(12px, 3vw, 22px); }
+  .transfer-heading h2 { font-size: clamp(19px, 3vw, 25px); }
+  .transfer-steps { margin: 18px 0; }
+  .transfer-steps li {
+    color: var(--studio-muted); border: 1px solid var(--studio-line); border-radius: 6px; padding: 3px 8px;
+  }
+  .transfer-steps [aria-current="step"] { color: var(--studio-accent); border-color: var(--studio-focus); background: var(--studio-accent-soft); }
+  .transfer-steps .done { color: var(--studio-active); }
+  .transfer-progress-label { margin-top: 16px; }
+  .transfer-progress-label p { margin-bottom: 3px; }
+  .transfer-percent { font-variant-numeric: tabular-nums; font-weight: 700; }
+  progress { display: block; width: 100%; height: 12px; margin: 4px 0 8px; accent-color: var(--studio-accent); }
+  .transfer-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 12px; }
+  .transfer-metrics { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
+  .transfer-metrics dt { color: var(--studio-muted); font-size: 12px; }
+  .transfer-metrics dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .transfer-files { margin-top: 18px; }
+  .transfer-file {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 6px 16px;
+    border-top: 1px solid var(--studio-line); padding: 7px 0;
+  }
+  .transfer-file > span:first-child { overflow-wrap: anywhere; }
+  .transfer-file .size { color: var(--studio-muted); text-align: end; font-variant-numeric: tabular-nums; }
+  .transfer-file .state { min-width: 5.1em; text-align: end; }
+  .transfer-file .state[data-state="downloaded"], .transfer-file .state[data-state="reused"] { color: var(--studio-active); }
+  .transfer-file .state:is([data-state="downloading"], [data-state="paused"]) { color: var(--studio-accent); }
+  .transfer-file .state[data-state="failed"] { color: var(--studio-error); }
+  #transfer-current { overflow-wrap: anywhere; }
+  #transfer-retry { margin-top: 8px; }
+  @media (max-width: 470px) {
+    .transfer-file { grid-template-columns: minmax(0, 1fr) auto; }
+    .transfer-file > span:first-child { grid-column: 1 / -1; }
+    .transfer-file .size { text-align: start; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p id="home"><a href="/">← 返回工作台</a></p>
+  <section id="catalog" aria-labelledby="catalog-title">
+  <div class="page-header">
+    <h1 id="catalog-title">模型管理</h1>
+    <button type="button" id="open-downloads">下载进度</button>
+  </div>
+  <div class="download-location">
+    <strong>模型下载位置</strong>
+    <code id="model-download-dir">正在读取…</code>
+  </div>
+  <div class="summary">
+    <p id="running">正在读取模型状态…</p>
+    <p id="selected"></p>
+    <p id="selected-design" hidden></p>
+    <button type="button" id="disable-design" hidden>停用音色定制模型</button>
+    <p id="warning" class="error" role="status"></p>
+  </div>
+  <section class="card" id="design-assessment" aria-labelledby="assessment-title" hidden>
+    <h2 id="assessment-title" tabindex="-1">双模型硬件评估</h2>
+    <p id="assessment-models"></p>
+    <p id="assessment-verdict" role="status"></p>
+    <p id="assessment-memory" class="quiet" hidden></p>
+    <p id="assessment-peak" class="quiet" hidden></p>
+    <div class="actions">
+      <button type="button" class="primary" id="enable-on-demand" disabled>启用按需加载</button>
+      <button type="button" id="enable-resident" disabled>启用双模型常驻</button>
+      <button type="button" id="close-assessment">关闭</button>
+    </div>
+  </section>
+  <div id="models" hidden>
+    <section class="model-group" aria-labelledby="main-models-title">
+      <h2 id="main-models-title">主模型</h2>
+      <div id="main-models"></div>
+    </section>
+    <section class="model-group" aria-labelledby="voice-design-models-title">
+      <h2 id="voice-design-models-title">音色定制模型</h2>
+      <div id="voice-design-models"></div>
+    </section>
+  </div>
+  </section>
+  <section id="download-view" aria-labelledby="download-title" hidden>
+    <div class="page-header">
+      <h1 id="download-title" tabindex="-1">下载进度</h1>
+      <button type="button" id="back-catalog">返回模型列表</button>
+    </div>
+    <div id="transfer-tabs" aria-label="下载任务"></div>
+    <p id="transfer-connection" class="error" role="status" hidden></p>
+    <p id="transfer-empty">暂无下载任务。可从模型列表选择要下载的模型。</p>
+    <article class="card transfer-card" id="transfer-detail" hidden>
+      <header class="transfer-heading">
+        <h2 id="transfer-name"></h2>
+        <p class="quiet" id="transfer-revision"></p>
+      </header>
+      <ol class="transfer-steps" aria-label="安装步骤"></ol>
+      <p id="transfer-message" role="status"></p>
+      <p id="transfer-current" class="quiet" hidden></p>
+      <div class="transfer-progress-label">
+        <p class="quiet" id="transfer-size"></p>
+        <p class="transfer-percent" id="transfer-percent"></p>
+      </div>
+      <progress id="transfer-progress" max="100" aria-label="模型文件下载进度"></progress>
+      <p class="quiet" id="transfer-count"></p>
+      <div class="transfer-controls" id="transfer-controls" hidden>
+        <dl class="transfer-metrics">
+          <div><dt>下载速度</dt><dd id="transfer-speed">—</dd></div>
+          <div><dt>预计剩余时间</dt><dd id="transfer-eta">—</dd></div>
+        </dl>
+        <button type="button" id="transfer-pause" hidden>暂停下载</button>
+      </div>
+      <button type="button" id="transfer-retry" class="primary" hidden>重试</button>
+      <div class="transfer-files" id="transfer-files" aria-label="文件进度"></div>
+    </article>
+  </section>
+  <template id="model-card">
+    <article class="card">
+      <header><h3></h3><a target="_blank" rel="noopener noreferrer">模型仓库 ↗</a></header>
+      <p class="quiet design-modes" hidden></p>
+      <p class="quiet latest"></p>
+      <div class="actions">
+        <button type="button" data-action="check">检查更新</button>
+        <button type="button" data-action="download" class="primary"></button>
+        <button type="button" data-action="runtime" hidden>安装运行组件</button>
+      </div>
+      <p class="job" role="status"></p>
+      <div class="versions"></div>
+    </article>
+  </template>
+</main>
+<script>
+  const running = document.querySelector("#running");
+  const selected = document.querySelector("#selected");
+  const warning = document.querySelector("#warning");
+  const cards = document.querySelector("#models");
+  const mainCards = document.querySelector("#main-models");
+  const voiceDesignCards = document.querySelector("#voice-design-models");
+  const template = document.querySelector("#model-card");
+  const home = document.querySelector("#home");
+  const revisionOf = (revision) => ({bundled: "本机已有权重", local: "命令行指定目录"})[revision] || revision.slice(0, 8);
+
+  const $ = (selector) => document.querySelector(selector);
+  const catalog = $("#catalog");
+  const downloadView = $("#download-view");
+  const transferFiles = $("#transfer-files");
+  const phaseLabels = {
+    checking: "查询版本", runtime: "安装组件", weights: "获取权重", installing: "登记版本",
+  };
+  const fileLabels = {
+    pending: "待处理", downloading: "下载中", verifying: "校验中",
+    downloaded: "已完成", reused: "已复用", paused: "已暂停", failed: "失败",
+  };
+  let latestState;
+  let selectedTransfer = "";
+  let catalogKey = "";
+  let detailKey = "";
+  let fileViewKey = "";
+  let stepMarkers = [];
+  let transferButtons = [];
+  let speedTask = "";
+  let speedSamples = [];
+  let downloadRate = null;
+  let assessmentReturn = "";
+  let userChoseView = new URLSearchParams(location.search).get("view") === "downloads";
+  if (userChoseView) showDownloads();
+
+  function showDownloads(version = "", focus = false) {
+    selectedTransfer = version || selectedTransfer;
+    catalog.hidden = true;
+    downloadView.hidden = false;
+    if (focus) $("#download-title").focus();
+    renderDownload(latestState);
+  }
+
+  $("#open-downloads").onclick = () => {
+    userChoseView = true;
+    showDownloads("", true);
+  };
+  $("#back-catalog").onclick = () => {
+    userChoseView = true;
+    catalog.hidden = false;
+    downloadView.hidden = true;
+    $("#open-downloads").focus();
+  };
+
+  function formatBytes(bytes) {
+    if (bytes >= 1e9) return (bytes / 1e9).toFixed(2) + " GB";
+    if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + " MB";
+    if (bytes >= 1000) return (bytes / 1e3).toFixed(1) + " KB";
+    return bytes + " B";
+  }
+
+  function formatTime(seconds) {
+    const total = Math.ceil(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    if (hours) return hours + " 小时 " + minutes + " 分";
+    if (minutes) return minutes + " 分 " + total % 60 + " 秒";
+    return total + " 秒";
+  }
+
+  function sampleDownloadRate(downloads) {
+    const task = downloads.find((item) => item.busy && item.action === "download");
+    const key = task ? task.version + "/" + task.started : "";
+    if (key !== speedTask) {
+      speedTask = key;
+      speedSamples = [];
+    }
+    downloadRate = null;
+    if (!task) return;
+    const now = performance.now();
+    speedSamples.push({time: now, bytes: task.transferred_bytes});
+    while (speedSamples.length > 1 && speedSamples[1].time <= now - 4000) speedSamples.shift();
+    const first = speedSamples[0];
+    const elapsed = (now - first.time) / 1000;
+    if (elapsed >= 0.5) downloadRate = (task.transferred_bytes - first.bytes) / elapsed;
+  }
+
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function renderDownload(state) {
+    const tasks = state?.downloads ?? [];
+    $("#transfer-empty").hidden = !!tasks.length;
+    $("#transfer-detail").hidden = !tasks.length;
+    const task = tasks.find((item) => item.version === selectedTransfer) || tasks[0];
+    if (!task) return;
+
+    const key = tasks.map((item) => item.version).join(" ");
+    if (detailKey !== key) {
+      detailKey = key;
+      transferButtons = tasks.map((item) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = item.name;
+        button.onclick = () => {
+          selectedTransfer = item.version;
+          renderDownload(latestState);
+        };
+        return button;
+      });
+      $("#transfer-tabs").replaceChildren(...transferButtons);
+    }
+    transferButtons.forEach((button, index) => {
+      button.setAttribute("aria-pressed", tasks[index].version === task.version);
+    });
+
+    const currentStage = task.phase === "complete" ? "complete" :
+      ["downloading", "verifying", "auxiliary", "paused"].includes(task.phase) ? "weights" :
+      task.phase === "error" ? null : task.phase;
+    const stages = task.action === "runtime" ? ["runtime"] : Object.keys(phaseLabels);
+    if (stepMarkers.length !== stages.length) {
+      stepMarkers = stages.map((stage) => {
+        const marker = document.createElement("li");
+        marker.textContent = phaseLabels[stage];
+        return marker;
+      });
+      $(".transfer-steps").replaceChildren(...stepMarkers);
+    }
+    const activeStage = stages.indexOf(currentStage);
+    stepMarkers.forEach((marker, index) => {
+      marker.classList.toggle("done", currentStage === "complete" || index < activeStage);
+      if (index === activeStage) marker.setAttribute("aria-current", "step");
+      else marker.removeAttribute("aria-current");
+    });
+
+    setText($("#transfer-name"), task.name);
+    setText($("#transfer-revision"), task.revision ? "提交 " + revisionOf(task.revision) : "");
+    const message = $("#transfer-message");
+    setText(message, task.message);
+    message.classList.toggle("error", !!task.error);
+    $("#transfer-current").hidden = !task.current;
+    setText($("#transfer-current"), task.current ? "当前文件 " + task.current : "");
+
+    const weights = task.files.filter((file) => file.group === "main");
+    const total = weights.reduce((sum, file) => sum + file.size, 0);
+    const received = weights.reduce((sum, file) => sum + file.received, 0);
+    const progress = $("#transfer-progress");
+    progress.hidden = !task.busy && !total;
+    if (total) {
+      const percentage = Math.floor(100 * received / total);
+      progress.value = percentage;
+      setText($("#transfer-percent"), percentage + "%");
+      setText($("#transfer-size"), "模型文件 " + formatBytes(received) + " / " + formatBytes(total));
+      setText($("#transfer-count"), task.done + " / " + weights.length + " 个模型文件就绪 · 含已复用文件");
+    } else {
+      progress.removeAttribute("value");
+      setText($("#transfer-percent"), "");
+      setText($("#transfer-size"), "");
+      setText($("#transfer-count"), "");
+    }
+
+    const paused = task.phase === "paused";
+    const transferring = task.phase === "downloading";
+    const rate = transferring && !task.pause_requested ? downloadRate : null;
+    const remaining = task.files.every((file) => file.size !== null)
+      ? task.files.reduce((sum, file) => sum + Math.max(0, file.size - file.received), 0) : null;
+    $("#transfer-controls").hidden = task.action !== "download";
+    setText($("#transfer-speed"), paused ? "0 B/s" : rate !== null ? formatBytes(Math.round(rate)) + "/s"
+      : transferring && !task.pause_requested ? "测速中…" : "—");
+    setText($("#transfer-eta"), rate > 0 && remaining > 0 ? formatTime(remaining / rate) : "—");
+    const pause = $("#transfer-pause");
+    pause.hidden = !transferring && !paused;
+    pause.disabled = !!task.pause_requested || (paused && state.models.some((model) => model.job?.busy));
+    pause.classList.toggle("primary", paused);
+    setText(pause, paused ? "继续下载" : "暂停下载");
+    pause.onclick = () => perform("/models/" + task.version + "/" + (paused ? "resume" : "pause"));
+
+    const retry = $("#transfer-retry");
+    retry.hidden = !task.error;
+    retry.disabled = state.models.some((model) => model.job?.busy);
+    retry.onclick = () => perform("/models/" + task.version + "/" + task.action, task.version);
+    const filesKey = JSON.stringify(task.files);
+    if (filesKey !== fileViewKey) {
+      fileViewKey = filesKey;
+      transferFiles.replaceChildren(...task.files.map((file) => {
+        const row = document.createElement("div");
+        row.className = "transfer-file";
+        const name = document.createElement("span");
+        const size = document.createElement("span");
+        const status = document.createElement("span");
+        name.textContent = file.name;
+        size.className = "size";
+        size.textContent = !file.size ? "—" : ["downloading", "paused"].includes(file.status) || file.received && file.received < file.size
+          ? formatBytes(file.received) + " / " + formatBytes(file.size) : formatBytes(file.size);
+        status.className = "state";
+        status.dataset.state = file.status;
+        status.textContent = fileLabels[file.status];
+        row.append(name, size, status);
+        return row;
+      }));
+    }
+  }
+
+  function renderCatalog(state) {
+    const current = state.running;
+    const next = state.selected;
+    setText($("#model-download-dir"), state.download_dir || "无法读取模型下载位置");
+    home.hidden = !current || window !== window.top;
+    running.textContent = current
+      ? "正在使用 " + current.name + " · " + revisionOf(current.revision)
+      : "合成模型尚未就绪。可在此下载或选择本机权重。";
+    const nextModel = state.models.find((model) => model.version === next.version);
+    selected.textContent = nextModel?.installed.includes(next.revision)
+      ? "下次启动使用 " + nextModel.name + " · " + revisionOf(next.revision)
+        + (current?.version === next.version && current?.revision === next.revision
+          ? "" : "。完成当前工作后，请退出并重新启动 Studio。")
+      : "下载完成后，选择一个版本并重新启动 Studio。";
+    warning.textContent = state.startup_error;
+    const config = state.voice_design;
+    const designSummary = $("#selected-design");
+    designSummary.hidden = !config;
+    setText(designSummary, config ? "音色定制已启用 · " + config.name + " · "
+      + (config.mode === "resident" && !config.fallback ? "常驻模式" : "按需加载") : "");
+    $("#disable-design").hidden = !config;
+
+    const busy = state.models.some((model) => model.job?.busy);
+    const paused = new Set(state.downloads.filter((task) => task.phase === "paused").map((task) => task.version));
+    const visibleFocus = document.activeElement?.dataset.focusKey;
+    const main = document.createDocumentFragment();
+    const voiceDesign = document.createDocumentFragment();
+    for (const model of state.models) {
+      const card = template.content.firstElementChild.cloneNode(true);
+      card.querySelector("h3").textContent = model.name;
+      card.querySelector("header a").href = "https://huggingface.co/" + model.repository;
+      const designModes = card.querySelector(".design-modes");
+      designModes.hidden = !model.design_modes;
+      designModes.textContent = model.design_modes || "";
+      card.querySelector(".latest").textContent = model.latest
+        ? "仓库最新提交 " + revisionOf(model.latest) + " · 模型文件 " + (model.download_bytes / 1e9).toFixed(2) + " GB（可复用本机文件）"
+        : "可检查模型仓库的最新版本";
+      for (const button of card.querySelectorAll(".actions button")) {
+        const action = button.dataset.action;
+        const latestInstalled = model.installed.includes(model.latest);
+        if (action === "download") {
+          button.textContent = paused.has(model.version) ? "继续下载"
+            : latestInstalled ? "已安装最新版" : (model.installed.length ? "下载更新" : "下载模型");
+        }
+        button.dataset.focusKey = model.version + action;
+        button.hidden = action === "runtime" && (model.runtime_ready || !model.installed.length);
+        button.disabled = busy || (action === "download" && latestInstalled && !paused.has(model.version));
+        button.onclick = () => perform("/models/" + model.version + "/" + action, action === "check" ? "" : model.version);
+      }
+      if (model.job) {
+        const {job} = model;
+        const status = card.querySelector(".job");
+        status.textContent = job.message;
+        status.classList.toggle("error", !!job.error);
+        if (job.busy && job.action !== "check") setText(status, "正在处理 · 可打开下载进度查看");
+      }
+      for (const revision of model.installed) {
+        const row = document.createElement("div");
+        row.className = "version";
+        const rev = document.createElement("span");
+        rev.textContent = revisionOf(revision) + (revision === model.latest ? " · 最新" : "");
+        if (revision !== "bundled") rev.title = revision;
+        const button = document.createElement("button");
+        const chosen = next.version === model.version && next.revision === revision;
+        const canAssess = model.category === "voice-design" && state.dual_models_available;
+        button.type = "button";
+        button.textContent = canAssess
+          ? (config?.version === model.version && config.revision === revision ? "重新评估" : "评估并启用")
+          : chosen ? "下次启动使用" : "设为下次启动模型";
+        button.disabled = canAssess ? !model.runtime_ready : chosen;
+        button.dataset.focusKey = model.version + revision;
+        button.onclick = () => canAssess ? assessDesign(model, revision, button.dataset.focusKey)
+          : perform("/models/" + model.version + "/select/" + revision);
+        row.append(rev, button);
+        card.querySelector(".versions").append(row);
+      }
+      const group = model.category === "voice-design" ? voiceDesign : main;
+      group.append(card);
+    }
+    mainCards.replaceChildren(main);
+    voiceDesignCards.replaceChildren(voiceDesign);
+    cards.hidden = false;
+    if (visibleFocus) {
+      [...cards.querySelectorAll("button")].find((button) => button.dataset.focusKey === visibleFocus)?.focus();
+    }
+  }
+
+  let pending = false;
+
+  const assessmentPanel = $("#design-assessment");
+  function closeAssessment() {
+    assessmentPanel.hidden = true;
+    [...cards.querySelectorAll("button")].find((button) => button.dataset.focusKey === assessmentReturn)?.focus();
+  }
+  $("#close-assessment").onclick = closeAssessment;
+  $("#disable-design").onclick = () => perform("/models/design/disable");
+
+  async function assessDesign(model, revision, focusKey) {
+    if (pending) return;
+    pending = true;
+    assessmentReturn = focusKey;
+    const path = "/models/design/" + model.version + "/" + revision;
+    const verdict = $("#assessment-verdict");
+    const onDemand = $("#enable-on-demand");
+    const resident = $("#enable-resident");
+    onDemand.disabled = resident.disabled = true;
+    verdict.dataset.grade = "";
+    $("#assessment-memory").hidden = $("#assessment-peak").hidden = true;
+    setText(verdict, "正在评估本机显存与内存…");
+    setText($("#assessment-models"), latestState.running.name + " ＋ " + model.name);
+    assessmentPanel.hidden = false;
+    $("#assessment-title").focus();
+    try {
+      const response = await fetch(path + "/assessment", {cache: "no-store"});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "硬件评估失败");
+      const gib = (bytes) => (bytes / 2 ** 30).toFixed(1) + " GiB";
+      verdict.dataset.grade = result.grade;
+      setText(verdict, result.label + " · " + result.reason);
+      setText($("#assessment-memory"), result.device + (result.gpu_total
+        ? " · 可用显存 " + gib(result.gpu_free) + " / " + gib(result.gpu_total) : "")
+        + (result.ram_free !== null ? " · 可用内存 " + gib(result.ram_free) + " / " + gib(result.ram_total) : ""));
+      $("#assessment-memory").hidden = false;
+      if (result.ram_required !== null) {
+        setText($("#assessment-peak"), "常驻需求（含安全余量） · 显存 " + gib(result.gpu_required)
+          + " · 内存 " + gib(result.ram_required));
+        $("#assessment-peak").hidden = false;
+      }
+      onDemand.disabled = false;
+      resident.disabled = result.grade !== "supported";
+      onDemand.onclick = async () => { if (await perform(path + "/on-demand")) closeAssessment(); };
+      resident.onclick = async () => { if (await perform(path + "/resident")) closeAssessment(); };
+    } catch (error) {
+      verdict.dataset.grade = "unsupported";
+      setText(verdict, error.message);
+    } finally {
+      pending = false;
+    }
+  }
+
+  function render(state) {
+    latestState = state;
+    const {downloads, ...catalogState} = state;
+    sampleDownloadRate(downloads);
+    const key = JSON.stringify([catalogState, downloads.filter((task) => task.phase === "paused").map((task) => task.version)]);
+    if (catalogKey !== key) {
+      catalogKey = key;
+      renderCatalog(state);
+    }
+    const active = downloads.find((task) => task.busy);
+    if (active && !userChoseView) {
+      userChoseView = true;
+      showDownloads(active.version);
+    } else {
+      renderDownload(state);
+    }
+  }
+  function transferConnection(text) {
+    const status = $("#transfer-connection");
+    setText(status, text);
+    status.hidden = !text;
+  }
+
+  async function refresh() {
+    const response = await fetch("/models/state", {cache: "no-store"});
+    if (!response.ok) throw new Error("读取模型状态失败（" + response.status + "）");
+    const data = await response.json();
+    transferConnection("");
+    render(data);
+  }
+
+  async function perform(path, version = "") {
+    if (pending) return;
+    pending = true;
+    try {
+      const response = await fetch(path, {method: "POST"});
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.detail || "模型操作失败");
+      }
+      await refresh();
+      if (version) {
+        userChoseView = true;
+        showDownloads(version, true);
+      }
+      return true;
+    } catch (error) {
+      if (downloadView.hidden) setText(warning, error.message);
+      else transferConnection(error.message);
+    } finally {
+      pending = false;
+    }
+  }
+
+  async function poll() {
+    try {
+      if (!pending) await refresh();
+    } catch (error) {
+      if (downloadView.hidden) setText(warning, error.message);
+      else transferConnection(error.message + "，正在重新连接。");
+    } finally {
+      setTimeout(poll, latestState?.downloads.some((task) => task.busy) ? 750 : 2000);
+    }
+  }
+  poll();
+</script>
+</body>
+</html>

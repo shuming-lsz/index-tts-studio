@@ -4,7 +4,7 @@ from pathlib import Path
 
 def test_admin_output_settings_uses_absolute_path_and_picker_controls():
     source = (Path(__file__).resolve().parents[2] / "studio" / "api.py").read_text(encoding="utf-8")
-    assert "默认输出文件夹（绝对路径）" in source
+    assert "默认输出根目录（绝对路径）" in source
     assert "pickOutDirBtn" in source
     assert "/api/v1/admin/pick-folder" in source
     assert "d.resolved_default_output_dir||d.default_output_dir" in source

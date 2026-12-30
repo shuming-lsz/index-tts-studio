@@ -5,7 +5,7 @@
 ; is left in place by the uninstaller.
 
 #define MyAppName "IndexTTS Studio"
-#define MyAppVersion "0.1.4"
+#define MyAppVersion "0.1.5"
 #define MyAppExeName "IndexTTS 2.5.exe"
 
 [Setup]
@@ -37,8 +37,8 @@ RestartApplications=no
 AllowNoIcons=yes
 MinVersion=10.0
 SetupLogging=yes
-VersionInfoVersion=0.1.4.0
-VersionInfoProductVersion=0.1.4
+VersionInfoVersion=0.1.5.0
+VersionInfoProductVersion=0.1.5
 VersionInfoDescription=IndexTTS Studio installer
 VersionInfoProductName=IndexTTS Studio
 
@@ -79,6 +79,7 @@ Source: "..\backends\*"; DestDir: "{app}\backends"; Flags: ignoreversion recurse
 Source: "..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\tests\studio\*"; DestDir: "{app}\tests\studio"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\docs\studio\*"; DestDir: "{app}\docs\studio"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\evals\quality\README.md"; DestDir: "{app}\evals\quality"; Flags: ignoreversion
 Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; --- packaging sources kept for transparency/rebuilds ---

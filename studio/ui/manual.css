@@ -1,0 +1,68 @@
+:root {
+  color-scheme: light dark;
+  --page: #fff;
+  --ink: #24223a;
+  --muted: #504b65;
+  --accent: #5a3bd0;
+  --line: #d7d8e1;
+  --inset: #f7f7fa;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #191a22;
+    --ink: #f2edf9;
+    --muted: #c3bbd5;
+    --accent: #cbb8ff;
+    --line: #474352;
+    --inset: #12131a;
+  }
+}
+html { background: var(--page); color: var(--ink); }
+body {
+  margin: 0;
+  font: 15px/1.8 "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+main {
+  box-sizing: border-box;
+  max-width: 920px;
+  margin-inline: auto;
+  padding: 28px clamp(16px, 4.5vw, 48px) 36px;
+  overflow-wrap: anywhere;
+}
+nav { margin-bottom: 18px; }
+h1, h2, h3, h4 { line-height: 1.35; scroll-margin-top: 18px; }
+h1 { margin: 0 0 18px; font-size: clamp(25px, 4vw, 34px); }
+h2 { margin: 2em 0 .65em; padding-bottom: .4em; border-bottom: 1px solid var(--line); font-size: 23px; }
+h3 { margin: 1.55em 0 .55em; font-size: 18px; }
+p, ul, ol, pre, table { margin-block: 0 1em; }
+ul, ol { padding-inline-start: 1.8em; }
+li + li { margin-top: .28em; }
+#目录 + ol {
+  padding: 12px 16px 12px 38px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--inset);
+}
+@media (min-width: 660px) {
+  #目录 + ol { columns: 2; column-gap: 44px; }
+  #目录 + ol li { break-inside: avoid; }
+}
+a { color: var(--accent); text-underline-offset: .18em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+code { font: .91em "Cascadia Code", Consolas, monospace; background: var(--inset); }
+p code, li code, td code { padding: .14em .3em; border-radius: 4px; }
+pre {
+  overflow-x: auto;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--inset);
+  line-height: 1.55;
+}
+pre code { background: transparent; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px 12px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
+th { background: var(--inset); }
+blockquote { margin: 0 0 1em; padding-inline-start: 14px; border-inline-start: 3px solid var(--line); color: var(--muted); }
+img { max-width: 100%; }
+.back-to-top { margin-block: 24px 0; }

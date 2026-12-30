@@ -101,13 +101,13 @@ def test_tts_success_writes_into_data_outputs_and_counts_stats(studio, wav_facto
     assert float(response.headers["X-Indextts-Elapsed"]) >= 0
     saved = Path(unquote(response.headers["X-Indextts-File"]))
     assert saved.is_file()
-    assert saved.parent == (studio.root / "data" / "outputs").resolve()
+    assert saved.parent == (studio.root / "data" / "outputs" / "未归档").resolve()
 
     assert len(studio.tts.calls) == 1
     call = studio.tts.calls[0]
     assert call["text"] == "你好，这是一段测试语音。"
     assert call["lang"] == "ZH"
-    assert call["spk_audio_prompt"] == str(ref)
+    assert Path(call["spk_audio_prompt"]).read_bytes() == ref.read_bytes()
     assert call["emo_vector"] is None
     assert call["use_emo_text"] is False
     assert call["max_text_tokens_per_segment"] == 120
@@ -122,7 +122,36 @@ def test_tts_success_writes_into_data_outputs_and_counts_stats(studio, wav_facto
     assert second.status_code == 200
     saved_second = Path(unquote(second.headers["X-Indextts-File"]))
     assert saved_second != saved
-    assert len(list((studio.root / "data" / "outputs").glob("IndexTTS_*.wav"))) == 2
+    assert len(list(saved.parent.glob("IndexTTS_*.wav"))) == 2
+
+
+
+@pytest.mark.parametrize("endpoint", ["/api/v1/tts", "/api/v1/jobs"])
+def test_reference_rejects_non_audio_even_with_audio_filename_and_mime(studio, endpoint, wav_factory):
+    wav = wav_factory(studio.root / "valid.wav", seconds=0.3)
+    fake_audio = ("not-a-recording.wav", b"This is a text document.", "audio/wav")
+
+    response = studio.local.post(
+        endpoint, data=tts_form(None), files={"prompt_audio": fake_audio},
+    )
+    assert response.status_code == 422
+    assert "可读取的音频" in response.json()["detail"]
+
+    response = studio.local.post(
+        endpoint, data=tts_form(wav, emotion_mode="reference"), files={"emo_audio": fake_audio},
+    )
+    assert response.status_code == 422
+    assert "可读取的音频" in response.json()["detail"]
+    assert studio.tts.calls == []
+
+
+def test_local_reference_path_must_also_contain_audio(studio):
+    fake = studio.root / "unsupported.mp3"
+    fake.write_bytes(b"This is not audio.")
+    response = studio.local.post("/api/v1/tts", data=tts_form(fake))
+    assert response.status_code == 422
+    assert "prompt_audio_path" in response.json()["detail"]
+    assert studio.tts.calls == []
 
 
 def test_vector_mode_accepts_uploaded_audio_and_normalizes_vector(studio, wav_factory):
@@ -138,7 +167,7 @@ def test_vector_mode_accepts_uploaded_audio_and_normalizes_vector(studio, wav_fa
     # FakeTTS.normalize_emo_vec halves the values, mirroring the WebUI's bias/scaling hook.
     assert call["emo_vector"] == [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     assert call["emo_audio_prompt"] is None
-    assert Path(call["spk_audio_prompt"]).name == "prompt.wav"
+    assert Path(call["spk_audio_prompt"]).read_bytes() == ref.read_bytes()
     assert response.headers["X-Indextts-Prompt-Count"] == "1"
 
 
@@ -207,6 +236,28 @@ def test_output_settings_admin_roundtrip_uses_data_directory(studio):
     assert settings_file.is_file()
     assert (studio.root / "data" / "my_out").is_dir()
     assert studio.local.get("/api/v1/admin/output-settings").json()["default_output_format"] == "mp3"
+
+
+def test_output_root_plan_and_selective_move_from_admin(studio, wav_factory):
+    from urllib.parse import unquote
+
+    ref = wav_factory(studio.root / "ref.wav", seconds=0.3)
+    generated = studio.local.post("/api/v1/tts", data=tts_form(ref))
+    assert generated.status_code == 200, generated.text
+    original = Path(unquote(generated.headers["X-Indextts-File"]))
+    assert original.parent.name == "未归档"
+    options = {"default_output_dir": "new_output", "default_output_format": "wav"}
+    plan = studio.local.post("/api/v1/admin/output-settings/plan", data=options)
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["groups"][0]["name"] == "未归档"
+    assert original.is_file() and not (studio.root / "data" / "new_output").exists()
+    result = studio.local.post("/api/v1/admin/output-settings", data={
+        **options, "old_output_root": plan.json()["source"], "old_output_action": "move",
+        "old_output_groups": "未归档",
+    })
+    assert result.status_code == 200, result.text
+    copied = studio.root / "data" / "new_output" / "未归档" / original.name
+    assert copied.read_bytes() == generated.content and not original.exists()
 
 
 def test_docs_and_admin_pages_render(studio):

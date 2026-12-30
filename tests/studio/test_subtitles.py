@@ -91,5 +91,6 @@ def test_subtitle_endpoint_accepts_upload(studio, wav_factory, monkeypatch):
 def test_webui_wires_subtitle_button():
     source = (Path(__file__).resolve().parents[2] / "webui.py").read_text(encoding="utf-8")
     assert "def make_subtitle(" in source
-    assert "srt_btn.click(make_subtitle," in source
+    assert "generate_result_subtitle, inputs=[result_path, result_language]" in source
+    assert "status, text = make_subtitle(path, language)" in source
     assert "studio_subtitles.generate_srt(" in source

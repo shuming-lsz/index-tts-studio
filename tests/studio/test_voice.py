@@ -37,3 +37,12 @@ def test_voice_choice_label_and_missing_library(tmp_path):
     assert voice.best_item(tmp_path) is None
     label = voice.choice_label({"name": "a.wav", "score": 88, "duration": 4.2})
     assert label == "a.wav · 88分 · 4.2s"
+
+
+def test_voice_library_rejects_non_audio_without_discarding_valid_material(tmp_path, wav_factory):
+    fake = tmp_path / "notes.wav"
+    fake.write_bytes(b"This is a text document.")
+    valid = wav_factory(tmp_path / "valid.wav", seconds=0.3)
+    results, library = voice.add_files(tmp_path / "preset", [fake, valid])
+    assert [item["status"] for item in results] == ["failed", "added"]
+    assert [item["name"] for item in library["items"]] == ["valid.wav"]

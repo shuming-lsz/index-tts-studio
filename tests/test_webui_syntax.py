@@ -13,43 +13,44 @@ def test_webui_python_source_parses():
     assert compile(source, str(webui_path), "exec") is not None
 
 
-def test_duration_factor_is_only_forwarded_to_v25():
+def test_duration_factor_only_forwarded_to_supported_models():
     webui_path, source = _webui_source()
     tree = ast.parse(source, filename=str(webui_path))
-    gen_single = next(
+    generation_request = next(
         node for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "gen_single"
+        if isinstance(node, ast.FunctionDef) and node.name == "generation_request"
     )
 
     infer_kwargs = next(
-        node.value for node in ast.walk(gen_single)
+        node.value for node in ast.walk(generation_request)
         if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "infer_kwargs" for target in node.targets)
+        and any(isinstance(target, ast.Name) and target.id == "inference" for target in node.targets)
     )
     assert isinstance(infer_kwargs, ast.Call)
     assert "duration_factor" not in {
         keyword.arg for keyword in infer_kwargs.keywords if keyword.arg is not None
     }
 
-    v25_branch = next(
-        node for node in gen_single.body
+    duration_branch = next(
+        node for node in generation_request.body
         if isinstance(node, ast.If)
         and isinstance(node.test, ast.Name)
-        and node.test.id == "IS_V25"
+        and node.test.id == "HAS_DURATION_CONTROL"
     )
     forwarded_keys = {
         target.slice.value
-        for statement in v25_branch.body
+        for statement in duration_branch.body
         for target in getattr(statement, "targets", [])
         if isinstance(target, ast.Subscript)
         and isinstance(target.value, ast.Name)
-        and target.value.id == "infer_kwargs"
+        and target.value.id == "inference"
         and isinstance(target.slice, ast.Constant)
     }
-    assert {"lang", "duration_factor"} <= forwarded_keys
+    assert forwarded_keys == {"duration_factor"}
+    assert "HAS_DURATION_CONTROL = IS_V25 or IS_KOKORO" in source
 
 
-def test_duration_factor_control_is_hidden_for_v2():
+def test_duration_factor_control_tracks_model_support():
     webui_path, source = _webui_source()
     tree = ast.parse(source, filename=str(webui_path))
 
@@ -70,7 +71,14 @@ def test_duration_factor_control_is_hidden_for_v2():
         node for node in ast.walk(tree)
         if isinstance(node, ast.If)
         and isinstance(node.test, ast.Name)
-        and node.test.id == "IS_V25"
+        and node.test.id == "HAS_LANGUAGE_MENU"
         and assigned_component(node.body, "Slider")
     )
     assert assigned_component(duration_control.orelse, "State")
+    slider = next(
+        statement.value for statement in duration_control.body
+        if isinstance(statement, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "duration_factor" for target in statement.targets)
+    )
+    visibility = next(keyword.value for keyword in slider.keywords if keyword.arg == "visible")
+    assert isinstance(visibility, ast.Name) and visibility.id == "HAS_DURATION_CONTROL"

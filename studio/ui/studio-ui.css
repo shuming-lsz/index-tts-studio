@@ -1,66 +1,6 @@
-:root {
-  color-scheme: light;
-  --studio-page: #e8e7ed;
-  --studio-card: #f5f4f8;
-  --studio-input: #eeedf2;
-  --studio-line: #9b96aa;
-  --studio-control-line: #7f798f;
-  --studio-control-hover: #765ab8;
-  --studio-focus: #7655d7;
-  --studio-focus-ring: #dcd6e7;
-  --studio-mark-fill: #5a3bd0;
-  --studio-primary: #5a3bd0;
-  --studio-primary-hover: #4829b9;
-  --studio-upload: #eeedf4;
-  --studio-upload-line: #8d75c6;
-  --studio-active: #236445;
-  --studio-active-fill: #e2ebe5;
-  --studio-status-dot: #388862;
-  --studio-error: #9c2942;
-  --studio-error-fill: #f4e9ed;
-  --studio-error-line: #c16f84;
-  --studio-shade: #24223a12;
-  --studio-ink: #24223a;
-  --studio-muted: #504b65;
-  --studio-disabled-ink: #635d76;
-  --studio-disabled-fill: #e2dfe8;
-  --studio-disabled-line: #b5aec3;
-  --studio-accent: #5a3bd0;
-  --studio-accent-soft: #e5e0ef;
-  --studio-result: #252044;
-}
-
+:root { color-scheme: light; }
 /* Gradio applies .dark to the body for both explicit and system themes. */
-:root:has(body.dark) {
-  color-scheme: dark;
-  --studio-page: #151320;
-  --studio-card: #201d2d;
-  --studio-input: #171522;
-  --studio-line: #6a6380;
-  --studio-control-line: #8c82a4;
-  --studio-control-hover: #ad95f1;
-  --studio-ink: #f2edf9;
-  --studio-muted: #c3bbd5;
-  --studio-disabled-ink: #b5acc5;
-  --studio-disabled-fill: #2b263c;
-  --studio-disabled-line: #625974;
-  --studio-accent: #cbb8ff;
-  --studio-accent-soft: #352955;
-  --studio-focus: #bda6ff;
-  --studio-focus-ring: #4a396d;
-  --studio-primary: #6847ca;
-  --studio-primary-hover: #7556d9;
-  --studio-upload: #261f37;
-  --studio-upload-line: #9d88d4;
-  --studio-active: #a8e4c0;
-  --studio-active-fill: #203b30;
-  --studio-status-dot: #7fc69d;
-  --studio-error: #f3b2c6;
-  --studio-error-fill: #422735;
-  --studio-error-line: #a36278;
-  --studio-shade: #0003;
-  --studio-result: #272044;
-}
+:root:has(body.dark) { color-scheme: dark; }
 
 html, body { background: var(--studio-page); }
 gradio-app { background: var(--studio-page) !important; }
@@ -151,9 +91,8 @@ gradio-app { background: var(--studio-page) !important; }
   font: 700 11px/1.05 Consolas, monospace;
   letter-spacing: 0;
 }
-.studio-header p { margin: 5px 0 0; color: var(--studio-muted); font-size: 12px; }
 .studio-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.studio-header nav a, .studio-local, #studio-settings-button {
+.studio-header nav a, .studio-local, :is(#studio-manual-button, #studio-models-button), #studio-settings-button {
   padding: 7px 10px;
   color: var(--studio-muted);
   border-radius: 7px;
@@ -162,7 +101,7 @@ gradio-app { background: var(--studio-page) !important; }
   white-space: nowrap;
 }
 .studio-header nav a { text-decoration: none; }
-.studio-header nav a:hover, #studio-settings-button:hover {
+.studio-header nav a:hover, :is(#studio-manual-button, #studio-models-button):hover, #studio-settings-button:hover {
   background: var(--studio-accent-soft);
   color: var(--studio-accent);
 }
@@ -174,6 +113,58 @@ gradio-app { background: var(--studio-page) !important; }
   background: var(--studio-card);
   color: var(--studio-ink);
   font-weight: 650;
+}
+:is(#studio-manual-button, #studio-models-button) {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.studio-reader-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(1040px, calc(100% - 28px));
+  height: min(860px, calc(100dvh - 28px));
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--studio-line);
+  border-radius: 14px;
+  background: var(--studio-card);
+  color: var(--studio-ink);
+  overflow: hidden;
+}
+.studio-reader-dialog[open] { display: flex; flex-direction: column; }
+.studio-reader-dialog::backdrop { background: #17132699; }
+html:has(.studio-reader-dialog[open]) { overflow: hidden; }
+.studio-manual-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--studio-line);
+}
+.studio-manual-header h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.studio-manual-header button {
+  padding: 5px 10px;
+  border: 1px solid var(--studio-control-line);
+  border-radius: 7px;
+  background: var(--studio-card);
+  color: var(--studio-ink);
+  cursor: pointer;
+}
+:is(#studio-manual-button, #studio-models-button):focus-visible, .studio-manual-header button:focus-visible {
+  outline: 2px solid var(--studio-focus);
+  outline-offset: 2px;
+}
+.studio-reader-dialog iframe {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  color-scheme: inherit;
 }
 /* The custom header already exposes API docs and Settings. Remove the stock
    Gradio footer from view; the hidden footer Settings button is still used by
@@ -241,19 +232,110 @@ gradio-app:has(#studio-settings-button) footer {
   background: var(--studio-accent);
   content: "";
 }
-#studio-synthesis, #studio-voices {
+#studio-synthesis, #studio-design, #studio-voices, #studio-batch {
   background: transparent;
   border: 0;
   padding: 0;
 }
 
-#studio-workspace, #studio-library-layout {
+#studio-workspace, #studio-design-layout, #studio-library-layout, #studio-batch-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
+#studio-design-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+#studio-design-header { align-items: center; margin-bottom: 12px; }
+#studio-design-header .prose p { margin: 0; color: var(--studio-muted); }
+#studio-preview-player audio { display: block; width: 100%; }
+body.dark #studio-preview-player audio { color-scheme: dark; }
+#studio-preview-save { align-items: end; gap: 8px; }
 #studio-library-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+#studio-batch-layout { gap: 0; align-items: stretch; }
+#studio-batch-shell { padding: 0; gap: 0; }
+#studio-batch-title, #studio-batch-open {
+  align-items: center;
+  gap: 8px 12px;
+  padding: 16px 18px 0;
+}
+#studio-batch-title > .studio-heading { flex: 1 1 130px; }
+#studio-batch-title > button { min-height: 36px; }
+#studio-batch-new { border: 1px solid var(--studio-line); }
+#studio-batch-open { align-items: end; padding-bottom: 14px; }
+#studio-batch-open > .form { flex: 0 1 250px; }
+#studio-batch-open > .form, #studio-batch-open .block {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+#studio-batch-open .prose p { margin: 0; font-variant-numeric: tabular-nums; }
+#studio-batch-open .prose p + p { margin-top: 4px; font-size: 12px; }
+#studio-batch-progress { padding: 0 18px; }
+#studio-batch-progress:has(.wrap.full) { min-height: 48px; }
+#studio-batch-progress .prose p { margin: 0 0 12px; }
+#studio-batch-work { border-top: 1px solid var(--studio-line); }
+#studio-batch-list, #studio-batch-inspector { padding: 16px 18px; gap: 12px; }
+#studio-batch-inspector { border-left: 1px solid var(--studio-line); }
+#studio-batch-line-heading .prose h3 { margin: 0; }
+#studio-batch-line-heading .prose p { margin: 5px 0 0; font-variant-numeric: tabular-nums; }
+#studio-batch-table { --table-row-focus: var(--studio-accent-soft); font-variant-numeric: tabular-nums; }
+#studio-batch-table :is(td, th, button) { text-align: start; }
+#studio-batch-table td { cursor: pointer; overflow-wrap: anywhere; }
+#studio-batch-table td:last-child button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#studio-batch-table tr:has(.cell-selected) > td { background: var(--studio-accent-soft); }
+#studio-batch-table tr:has(.cell-selected) > td:first-child {
+  box-shadow: inset 3px 0 var(--studio-accent);
+}
+.studio-batch-status {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--studio-muted);
+  background: var(--studio-input);
+  font-size: 12px;
+}
+.studio-batch-status[data-status="completed"] { color: var(--studio-active); background: var(--studio-active-fill); }
+.studio-batch-status[data-status="failed"] { color: var(--studio-error); background: var(--studio-error-fill); }
+.studio-batch-status:is([data-status="pending"], [data-status="running"]) {
+  color: var(--studio-pending);
+  background: var(--studio-pending-fill);
+}
+#studio-batch-result-actions, #studio-batch-edit-actions, #studio-batch-actions { gap: 8px; }
+#studio-batch-edit-actions { padding-top: 12px; border-top: 1px solid var(--studio-line); }
+
+#studio-library-layout .studio-stack:has(#studio-profile input:disabled) #studio-profile-create {
+  order: -1;
+}
+#studio-profile-details {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#studio-profile-details .prose { padding: 0 10px 8px; }
+#studio-profile-details .prose table {
+  width: 100%;
+  table-layout: fixed;
+}
+#studio-profile-details .prose :is(th, td) { padding: 7px 10px; }
+#studio-profile-details .prose :is(th, td):first-child {
+  width: 11rem;
+  word-break: normal;
+}
+#studio-profile-details .prose :is(td, li, code) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#studio-profile-details .prose ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 4px 24px;
+}
+#studio-profile-details .prose li { margin: 0; }
 .studio-stack, #studio-extra-settings { gap: 12px; }
 .studio-card {
   box-sizing: border-box;
@@ -281,21 +363,34 @@ gradio-app:has(#studio-settings-button) footer {
   box-shadow: none;
 }
 #studio-text-input textarea {
-  min-height: 132px;
-  font-size: 15px;
-  line-height: 1.7;
-  padding: 11px 13px;
+  min-height: clamp(220px, 43vh, 430px);
+  font-size: 16px;
+  line-height: 1.75;
+  padding: 14px 16px;
 }
-#studio-text-options { gap: 14px; align-items: start; }
-#studio-voice-source { gap: 12px; }
-#studio-voice-preset { gap: 8px; }
+#studio-script-header { gap: 8px 16px; align-items: center; }
+#studio-script-header > .studio-heading { flex: 1 1 130px; }
+#studio-examples {
+  flex: 0 1 248px;
+  max-width: 65%;
+}
+#studio-script-header > .form { flex: 0 1 248px; }
+#studio-script-header > .form, #studio-examples {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  overflow: visible;
+}
+#studio-text-options { gap: 12px; align-items: start; }
+#studio-voice-preset { gap: 8px; align-items: end; }
 #studio-text-options > .form, #studio-voice-preset > .form {
   background: transparent;
   border: 0;
-  gap: 14px;
+  gap: 12px;
   overflow: visible;
 }
 #studio-voice-preset .block { background: transparent; border: 0; padding: 0; }
+#studio-voice-tip .prose p { margin: 0; font-size: 12px; }
 .gradio-container :is(.wrap-inner:has(input[role="listbox"]), .input-container:has(:is(textarea, input))) {
   border: 1px solid var(--input-border-color);
   border-radius: var(--input-radius);
@@ -321,8 +416,7 @@ gradio-app:has(#studio-settings-button) footer {
 #studio-text-input .input-container { border: 0; }
 #studio-text-input textarea { border: 1px solid var(--studio-control-line); }
 #studio-text-input textarea:focus { border-color: var(--studio-focus); }
-#studio-text-options [data-testid="block-info"],
-#studio-voice-preset [data-testid="block-info"] { font-weight: 650; }
+#studio-text-options [data-testid="block-info"] { font-weight: 500; }
 #prompt_audio_compact {
   background: var(--studio-upload);
   border-color: var(--studio-upload-line);
@@ -341,58 +435,74 @@ gradio-app:has(#studio-settings-button) footer {
 }
 #prompt_audio_compact .icon-wrap { width: 24px; height: 24px; }
 
-#studio-result-card {
-  background: radial-gradient(ellipse at 100% 0%, #443575, transparent 65%), var(--studio-result);
-  border-color: #77669c;
-  color: #fff;
-  --body-text-color: #fff;
-  --body-text-color-subdued: #d6cfef;
-  --studio-ink: #fff;
-  --studio-muted: #d6cfef;
-  --border-color-primary: #625585;
-  --block-label-text-color: #eee9ff;
-  --block-background-fill: #33294e;
-  --block-info-text-color: #d6cfef;
-  --input-background-fill: #ffffff0d;
-  --input-placeholder-color: #c3badf;
-  --input-border-color: #8275a8;
-  --color-accent: #cbbdff;
-}
-#studio-output {
-  padding: 0;
-  background: #17132bd9;
-  border-color: #8c78b6;
-  border-radius: 12px;
-  color: #d6cfef;
-  --background-fill-primary: #201938;
-  --background-fill-secondary: #292043;
-}
-#studio-output > [data-testid="block-label"] { clip-path: inset(50%); }
-#studio-output .empty {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  min-height: 76px;
-  margin: 0;
-  color: #d6cfef;
-}
-#studio-output .empty::after { content: "等待生成"; font-size: 12px; }
-#studio-output-path .container { border-color: #9a89bf; background: #ffffff0d; }
-#studio-output-path .input-container { border: 0; }
-#studio-output-path input { color: #fff; font: 12px/1.4 Consolas, "Microsoft YaHei UI", monospace; }
-#studio-output-path [data-testid="block-info"] { color: #e5dcfb; }
-#studio-output-path button { color: #ebe5ff; --bg-color: transparent !important; }
+#studio-voice { gap: 9px; }
+#studio-result-card { gap: 10px; border-top: 1px solid var(--studio-line); padding-top: 14px; }
+#studio-history-open { width: fit-content; margin-left: auto; color: var(--studio-accent); font-weight: 650; }
+#studio-history, #studio-advanced { scroll-margin-top: 12px; }
 #studio-generate {
   min-height: 44px;
   border-radius: 10px;
-  background: #dfd5ff;
+  background: var(--studio-primary);
   border-color: transparent;
-  color: #2b1e52;
+  color: #fff;
   font-size: 15px;
   font-weight: 750;
 }
-#studio-generate:hover:enabled { background: #eee7ff; }
+#studio-generate:hover:enabled { background: var(--studio-primary-hover); }
+#studio-generation-status {
+  display: grid;
+  align-items: center;
+  min-height: 34px;
+}
+#studio-generation-status:has(.wrap.full) { min-height: 54px; }
+#studio-generation-status .wrap.full {
+  background: var(--studio-card);
+  color: var(--studio-ink);
+  overflow: hidden;
+}
+#studio-generation-status .prose p {
+  margin: 0;
+  color: var(--studio-muted);
+  font-size: 13px;
+}
+#studio-result-details { gap: 10px; }
+#studio-output {
+  padding: 0;
+  background: var(--studio-input);
+  border-color: var(--studio-line);
+  border-radius: 10px;
+}
+#studio-output > [data-testid="block-label"] { clip-path: inset(50%); }
+
+#studio-result-actions, #studio-generation-settings {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#studio-result-actions :is(a, button),
+#studio-generation-settings button:not(#studio-generate) {
+  min-height: 34px;
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  background: var(--studio-card);
+  color: var(--studio-ink);
+}
+#studio-result-actions :is(a, button):hover,
+#studio-generation-settings button:not(#studio-generate):hover {
+  background: var(--studio-accent-soft);
+  border-color: var(--studio-control-hover);
+}
+#studio-generation-settings { align-items: stretch; }
+#studio-generation-settings > button { flex: 1 1 auto; }
+#studio-output-path label.container {
+  background: var(--studio-input);
+  border-color: var(--studio-control-line);
+}
+#studio-output-path :is(input, textarea) {
+  background: var(--studio-input);
+  color: var(--studio-ink);
+  font: 12px/1.4 Consolas, "Microsoft YaHei UI", monospace;
+}
+
 
 .studio-setting {
   background: var(--studio-card);
@@ -442,6 +552,7 @@ gradio-app:has(#studio-settings-button) footer {
   width: 100% !important;
   height: 100%;
   display: flex;
+  flex-direction: row;
   justify-content: center;
   align-items: center;
   padding: 16px;
@@ -466,16 +577,23 @@ gradio-app:has(#studio-settings-button) footer {
 
 
 @media (max-width: 850px) {
-  #studio-workspace, #studio-library-layout { grid-template-columns: minmax(0, 1fr); }
+  #studio-workspace, #studio-design-layout, #studio-library-layout, #studio-batch-layout { grid-template-columns: minmax(0, 1fr); }
+  #studio-batch-inspector { border-left: 0; border-top: 1px solid var(--studio-line); }
+  #studio-batch-open .block:has(.prose) { flex-basis: 100%; }
+  #studio-text-input textarea { min-height: 210px; }
 }
 @media (max-width: 520px) {
   .gradio-container { padding: 14px 12px 28px !important; }
   .studio-header { padding-bottom: 4px; }
   .studio-header nav { gap: 2px; }
-  .studio-header nav a, .studio-local, #studio-settings-button { padding: 6px 7px; font-size: 12px; }
+  .studio-header nav a, .studio-local, :is(#studio-manual-button, #studio-models-button), #studio-settings-button { padding: 6px 7px; font-size: 12px; }
   .studio-local { margin-right: 0; }
   .studio-card { padding: 13px; }
-  #studio-voice-source { flex-direction: column; }
+  #studio-script-header > .form, #studio-examples { flex: 1 1 160px; max-width: none; }
+  #studio-batch-open > .form { flex: 1 1 165px; }
+  #studio-tabs > .tab-wrapper [role="tablist"] { gap: 2px; }
+  #studio-tabs > .tab-wrapper [role="tab"] { padding-inline: 8px; font-size: 13px; }
+  #studio-profile-details .prose :is(th, td):first-child { width: 7rem; }
 }
 
 .output-settings-modal-content {
@@ -484,12 +602,36 @@ gradio-app:has(#studio-settings-button) footer {
 }
 
 .emotion-modal-content {
-  flex-basis: 640px !important;
-  width: min(100%, 640px);
+  flex-basis: 680px !important;
+  width: min(100%, 680px);
+  min-width: 0 !important;
+  display: grid !important;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  gap: 12px;
+}
+#studio-emotion-body {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+#studio-emotion-body > * { flex-shrink: 0; }
+#studio-emotion-vectors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+#studio-emotion-footer {
+  border-top: 1px solid var(--studio-line);
+  padding-top: 10px;
+}
+@media (max-width: 540px) {
+  #studio-emotion-vectors { grid-template-columns: minmax(0, 1fr); }
+  .emotion-modal-content { padding: 14px; }
 }
 
-/* Gradio Column is a flex container: without flex-shrink:0, tall modal content squeezes
-   the output-format dropdown to zero height instead of scrolling. */
 /* Squeezed dropdown bug: Gradio Column is a flex container; without this, tall
    modal content squeezes the output-format dropdown to zero height instead of scrolling. */
 .preset-modal-content > * { flex-shrink: 0 !important; }
@@ -518,34 +660,3 @@ body:has(.preset-modal-overlay:not(.hide)) { overflow: hidden !important; }
   border-radius: 16px !important;
   box-shadow: 0 16px 52px #0006 !important;
 }
-
-/* Light mode: the result card uses the same white card palette as every other card. */
-body:not(.dark) #studio-result-card {
-  background: var(--studio-card) !important;
-  border-color: var(--studio-line) !important;
-  color: var(--studio-ink) !important;
-  --body-text-color: var(--studio-ink) !important;
-  --body-text-color-subdued: var(--studio-muted) !important;
-  --studio-ink: #24223a !important;
-  --studio-muted: #504b65 !important;
-  --border-color-primary: #9b96aa !important;
-  --block-label-text-color: #24223a !important;
-  --block-background-fill: #f5f4f8 !important;
-  --block-info-text-color: #504b65 !important;
-  --input-background-fill: #eeedf2 !important;
-  --input-placeholder-color: #504b65 !important;
-  --input-border-color: #7f798f !important;
-  --color-accent: #5a3bd0 !important;
-}
-body:not(.dark) #studio-output {
-  background: #eeedf2 !important;
-  border-color: #9b96aa !important;
-  color: #504b65 !important;
-  --background-fill-primary: #f5f4f8 !important;
-  --background-fill-secondary: #eeedf2 !important;
-}
-body:not(.dark) #studio-output .empty { color: #504b65; }
-body:not(.dark) #studio-output-path .container { border-color: #7f798f; background: #f5f4f8; }
-body:not(.dark) #studio-output-path input { color: #24223a; }
-body:not(.dark) #studio-output-path [data-testid="block-info"] { color: #504b65; }
-body:not(.dark) #studio-output-path button { color: #24223a; }

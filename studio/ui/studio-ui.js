@@ -77,6 +77,16 @@
   document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    // Gradio builds this input dynamically. Set a valid accept list before
+    // its native file picker opens, including extensions with missing MIME mappings.
+    if (target.matches(":is(#prompt_audio_compact, #studio-emotion-audio, #studio-preview-reference) input[type=file]")) {
+      target.accept = "__STUDIO_AUDIO_ACCEPT__";
+    }
+    const readerButton = target.closest("#studio-manual-button, #studio-models-button");
+    if (readerButton) {
+      const dialog = document.getElementById(readerButton.id.replace("-button", "-dialog"));
+      if (dialog && !dialog.open) dialog.showModal();
+    }
     if (target.closest("#studio-settings-button")) {
       // The stock footer is hidden by CSS, but its Settings button still opens
       // the Gradio theme/language dialog. Keep using it so the dialog stays in sync.
@@ -93,6 +103,22 @@
     } catch {
       // The original settings button will handle the change.
     }
+  }, true);
+
+  // Keyboard events in the reader frame do not bubble to the enclosing dialog.
+  document.addEventListener("close", (event) => {
+    if (event.target.id === "studio-models-dialog") {
+      document.getElementById("studio-refresh-design")?.click();
+    }
+  }, true);
+
+  document.addEventListener("load", (event) => {
+    const frame = event.target;
+    if (!(frame instanceof HTMLIFrameElement) || !frame.matches(".studio-reader-dialog iframe")) return;
+    if (frame.matches("#studio-models-dialog iframe")) reportUiTheme();
+    frame.contentDocument?.addEventListener("keydown", (key) => {
+      if (key.key === "Escape") frame.closest("dialog")?.close();
+    });
   }, true);
 
   function collapseExtraSettings(panel, chinese) {
@@ -204,6 +230,8 @@
   function reportUiTheme() {
     if (!document.body) return;
     const theme = document.body.classList.contains("dark") ? "dark" : "light";
+    const modelsPage = document.querySelector("#studio-models-dialog iframe")?.contentDocument?.documentElement;
+    if (modelsPage && modelsPage.dataset.studioTheme !== theme) modelsPage.dataset.studioTheme = theme;
     if (theme === lastReportedUiTheme) return;
     lastReportedUiTheme = theme;
     try {

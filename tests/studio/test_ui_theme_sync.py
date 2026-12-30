@@ -33,5 +33,8 @@ def test_settings_dialog_shrunk_and_result_card_has_light_palette():
     assert ".api-docs .api-docs-wrap" in css
     assert "height: auto !important" in css
     assert "width: min(100%, 430px) !important" in css
-    assert "body:not(.dark) #studio-result-card" in css
-    assert "body:not(.dark) #studio-output" in css
+    audio_style = css.split("#studio-output {", 1)[1].split("}", 1)[0]
+    path_style = css.split("#studio-output-path :is(input, textarea) {", 1)[1].split("}", 1)[0]
+    assert "background: var(--studio-input)" in audio_style
+    assert "background: var(--studio-input)" in path_style
+    assert "color: var(--studio-ink)" in path_style

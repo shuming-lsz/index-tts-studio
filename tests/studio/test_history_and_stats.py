@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 import json
 import time
+from pathlib import Path
 
-from studio import history
+from studio import generation, history
 
 
 def test_history_roundtrip_lookup_and_trim(tmp_path):
@@ -36,4 +37,13 @@ def test_api_stats_are_persisted_to_data_directory(studio, wav_factory):
     saved = json.loads(stats_file.read_text(encoding="utf-8"))
     assert saved["requests_ok"] == 1
     assert saved["recent"][-1]["chars"] == len("统计持久化")
-    assert (studio.root / "data" / "history.jsonl").is_file()
+    data_dir = studio.root / "data"
+    item = history.recent(data_dir, 1)[0]
+    assert item["seed"] == int(response.headers["X-Indextts-Seed"])
+    assert item["source"] == "api"
+    audio_bytes = ref.read_bytes()
+    ref.unlink()
+    restored = generation.restore(data_dir, item["settings"], "2.5-test", item["text"])
+    assert restored["lang"] == "ZH"
+    assert response.content[:4] == b"RIFF"
+    assert Path(restored["spk_audio_prompt"]).read_bytes() == audio_bytes

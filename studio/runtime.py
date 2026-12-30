@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Coordination for the single GPU model shared by the WebUI and REST API."""
+"""Coordination for model loading and inference across the WebUI and REST API."""
 from __future__ import annotations
 
 import threading
@@ -17,6 +17,9 @@ GENERATION_LOCK = threading.RLock()
 def inference_slot(tts: Any, progress: Callable[..., None] | None = None) -> Iterator[None]:
     """Own the model and its shared ``gr_progress`` callback for one inference."""
     with GENERATION_LOCK:
+        prepare = getattr(type(tts), "prepare_inference", None)
+        if prepare:
+            prepare(tts, progress)
         previous = getattr(tts, "gr_progress", None)
         tts.gr_progress = progress
         try:

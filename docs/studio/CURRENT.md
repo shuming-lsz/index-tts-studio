@@ -6,37 +6,33 @@
 
 ## 当前版本
 
-- 版本：**IndexTTS Studio 0.1.4**（模型 IndexTTS 2.5）
-- 交付文件：`dist\IndexTTS-Studio-0.1.4-Portable-Windows-x64.zip`
-- 大小：**10,302,931,939 字节**；SHA-256：`ed1981663ed9ae2af13dd6da667e83bdf0573dc1459484b059f6f57ee14ae3b4`
-- dist 哈希清单：`dist\SHA256SUMS.txt`（dist 是本地发布目录，不在 Git 里）
-- 百度网盘下载：[IndexTTS-Studio-0.1.4-Portable-Windows-x64.zip](https://pan.baidu.com/s/1Je2l61ttMEiOjwwAvKS8Tw?pwd=1234) · 提取码 `1234`
-- 详细说明：[0.1.4 便携版说明](0.1.4便携版说明.md)；操作：[使用说明](使用说明.md)；接口：[接口文档](接口文档.md)
+- 版本为 **IndexTTS Studio 0.1.5**，默认模型为随包的 IndexTTS 2.5。
+- 百度网盘：[IndexTTS-Studio-0.1.5-Portable-Windows-x64.zip](https://pan.baidu.com/s/1zkHY5mMv6zfCoMaZ78utGQ?pwd=1234) · 提取码 `1234`
+- 大小：10,303,131,739 字节（约 9.60 GiB）
+- SHA-256：`ed9f7ccca08721e166c4bc90d7f446b8640e42067895c6fe5d0a11d218df4798`
+- [0.1.5 便携版说明](0.1.5便携版说明.md) · [使用说明](使用说明.md) · [接口文档](接口文档.md)
+- 历史下载版本见 [0.1.4 便携版说明](0.1.4便携版说明.md)。
 
 ## 怎么开始
 
 1. 把 ZIP 完整解压到约 20GB 可用空间的新目录（不要在 ZIP 预览里运行）。
 2. 首次双击 `start-portable.cmd`，它把 `.venv\pyvenv.cfg` 重定位到当前解压目录并打开窗口。
-3. 顶部有「API 文档」链接，「API 管理」在第三个标签页；默认地址 http://127.0.0.1:7860/ ，若端口占用会自动选下一个。
+3. 顶部有「模型管理」「技术手册」和「API 文档」。默认地址为 `http://127.0.0.1:7860/`，首选端口被占用时会自动更换。
 4. 自检：`scripts\env_check.py`；模型哈希：`scripts\verify_models.py --hash`。
 
-## 0.1.4 包含的更新
+## 0.1.5 更新
 
-- **随机 seed**：`/api/v1/tts` 和 `/api/v1/jobs` 支持可复现 seed（-1 为随机）。
-- **后期处理**：可选峰值归一化（-1 dBFS）和裁剪首尾静音（-45 dBFS，留 80ms 余量）。
-- **字幕 SRT**：`POST /api/v1/subtitles` 和界面「字幕 SRT（Whisper）」，本机 Whisper small（CPU）。
-- **原生文件夹选择**：输出设置默认/本次路径都有「📁 更改」按钮。
-- **多版本对比试听**：生成历史可多选 2–6 条，按 A–F 编号载入多个播放器。
-- **界面更新**：快速示例/历史改下拉并在滚动时自动锚定；输出设置与情感控制改为浮层，高级参数展平；API 管理移入第三个标签页，内嵌管理台与输出设置同步绝对路径、文件夹选择和自动高度；深浅色主题和浅色灰色配色同步，设置弹窗收紧居中；原生启动加载页跟随上次主题。
-- **任务状态持久化**：已结束异步任务存 `data\jobs-state.json`，重启后仍可查询。
-- 保留 0.1.3 的 120ms 句尾留白、强情感提示和固定质量评测资产。
+- 模型管理、下载进度与断点续传。
+- 音色定制试听、负面提示词、音色档案复用与双模型硬件评估。
+- 按角色保存成品、选择性复制与迁移。
+- 可恢复批次、按原设置重生成和内置技术手册。
 
 ## 已验证到哪一步
 
 - 开发机：Windows 10、RTX 4060 Laptop 8GB、torch 2.8.0+cu128、low_vram。
-- 0.1.4 源码：**116 passed, 2 skipped**。
-- 0.1.4 ZIP：`7z t` 通过；包内 **34,858 条** `SHA256SUMS.txt` 复验通过（0 missing / 0 mismatch）。
-- `IndexTTS 2.5.exe`：FileVersion/ProductVersion = 0.1.4，由 **圆环科技部本地自签名**证书签名；状态为 UnknownError（不受公共 CA 信任）。
+- 启动器版本 0.1.5，使用圆环科技部本地自签名证书。
+- 0.1.5 源码验证（`pytest tests/studio tests/test_webui_syntax.py -q`）：151 通过，2 跳过。
+- 本地 ZIP 的 SHA-256 已与发布清单核对。
 
 ## 尚未验证 / 已知局限
 
@@ -46,9 +42,9 @@
 - 跨语种 happy 韵律偏弱、自动 WER 数字归一仍未做。
 - 许可证：上游 bilibili 模型使用许可有额外条款，分发/商用前需确认合规并取得声音授权。
 
-## 对外发布前还缺的
+## 待完成的验证
 
-- 第二台干净电脑验收：按 [干净 Windows 电脑验收指南](CLEAN_MACHINE_ACCEPTANCE.md) 运行 `scripts\clean_machine_acceptance.cmd --zip <ZIP>` 并手动确认 GUI。
+- 第二台干净 Windows 电脑验收。上一个版本的验收流程见[历史验收指南](CLEAN_MACHINE_ACCEPTANCE.md)。
 - 许可与声音授权：先看 [许可与声音授权注意事项](LICENSE_AND_VOICE_NOTES.md)；公共可信签名、律师意见和完整第三方 NOTICE 审计仍需人工。
 
 ## 相关入口

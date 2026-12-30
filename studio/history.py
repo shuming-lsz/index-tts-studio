@@ -18,7 +18,7 @@ def path_for(data_dir: str | Path) -> Path:
     return Path(data_dir) / _NAME
 
 
-def _read_all(path: Path) -> list[dict]:
+def _read_all(path: Path, *, strict=False) -> list[dict]:
     if not path.is_file():
         return []
     entries: list[dict] = []
@@ -34,6 +34,8 @@ def _read_all(path: Path) -> list[dict]:
             if isinstance(item, dict):
                 entries.append(item)
     except OSError:
+        if strict:
+            raise
         return []
     return entries
 
@@ -72,3 +74,17 @@ def find(data_dir: str | Path, entry_id: str) -> dict | None:
         if str(item.get("id")) == str(entry_id):
             return item
     return None
+
+
+def relocate_outputs(data_dir, replace_path) -> None:
+    path = path_for(data_dir)
+    with _LOCK:
+        entries = _read_all(path, strict=True)
+        changed = False
+        for entry in entries:
+            replacement = replace_path(entry.get("output"))
+            if replacement:
+                entry["output"] = replacement
+                changed = True
+        if changed:
+            _write_all(path, entries)

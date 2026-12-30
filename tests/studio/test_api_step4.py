@@ -212,7 +212,7 @@ def test_jobs_submit_poll_and_fetch_audio(studio, wav_factory):
     assert result["format"] == "wav"
     assert result["audio_url"] == "/api/v1/jobs/" + job["id"] + "/audio"
     assert result["audio_seconds"] == pytest.approx(0.25, abs=0.04)
-    saved = studio.root / "data" / "outputs" / result["filename"]
+    saved = studio.root / "data" / "outputs" / "未归档" / result["filename"]
     assert saved.is_file()
 
     audio = studio.local.get(result["audio_url"])
@@ -225,6 +225,13 @@ def test_jobs_submit_poll_and_fetch_audio(studio, wav_factory):
     assert listed["jobs"][0]["id"] == job["id"]
     assert listed["total"] >= 1
     assert studio.local.get("/api/v1/stats").json()["requests_ok"] == 1
+    root = studio.root / "data" / "outputs"
+    migrated = studio.local.post("/api/v1/admin/output-settings", data={
+        "default_output_dir": "migrated", "default_output_format": "wav",
+        "old_output_root": str(root), "old_output_action": "move",
+    })
+    assert migrated.status_code == 200, migrated.text
+    assert not saved.exists() and studio.local.get(result["audio_url"]).content == audio.content
 
 
 def test_jobs_queue_cap_and_cancel_queued_via_api(studio, wav_factory):

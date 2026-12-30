@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 FORMATS = ("wav", "mp3", "flac")
 DEFAULT_OUTPUT_DIR = "outputs"
 DEFAULT_OUTPUT_FORMAT = "wav"
+UNASSIGNED_FOLDER = "未归档"
+STUDIO_WORK_FOLDERS = frozenset({"presets", "api_tmp", "gradio_tmp", "tasks"})
+OUTPUT_LOCK = threading.RLock()
 _SETTINGS_NAME = "studio-settings.json"
 _FFMPEG_ENV = "INDEXTTS_FFMPEG"
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -28,6 +33,36 @@ def normalize_format(value) -> str:
 
 def settings_path(root: str | Path) -> Path:
     return Path(root) / _SETTINGS_NAME
+
+
+def relocation_path(root: str | Path) -> Path:
+    return Path(root) / "output-moves.json"
+
+
+def path_key(path: str | Path) -> str:
+    return os.path.normcase(str(Path(path).resolve()))
+
+
+def relocated_path(root: str | Path, value: str | Path) -> Path:
+    """Find the current file for a result opened before an output migration."""
+    path = Path(value)
+    if path.is_file():
+        return path
+    try:
+        moves = json.loads(relocation_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return path
+    if not isinstance(moves, dict):
+        return path
+    visited = set()
+    key = path_key(path)
+    while key not in visited and isinstance(moves.get(key), str):
+        visited.add(key)
+        path = Path(moves[key])
+        if path.is_file():
+            return path
+        key = path_key(path)
+    return path
 
 
 def load_settings(root: str | Path) -> dict:
@@ -68,13 +103,18 @@ def save_settings(root: str | Path, default_output_dir: str, default_output_form
     return data
 
 
-def _resolve_dir_value(root: str | Path, value: str) -> Path:
+def directory_path(root: str | Path, value: str) -> Path:
     raw = str(value or "").strip().strip('"').strip("'")
     if not raw:
         raise ValueError("输出文件夹不能为空。")
     p = Path(raw).expanduser()
     if not p.is_absolute():
-        p = (Path(root) / p).resolve()
+        p = Path(root) / p
+    return p.resolve()
+
+
+def _resolve_dir_value(root: str | Path, value: str) -> Path:
+    p = directory_path(root, value)
     if p.exists() and not p.is_dir():
         raise ValueError("输出路径不是文件夹：" + str(p))
     p.mkdir(parents=True, exist_ok=True)
@@ -98,9 +138,33 @@ def resolve_output_dir(root: str | Path, custom_dir: str | None = None) -> Path:
     return _resolve_dir_value(root, value)
 
 
-def make_output_path(root: str | Path, custom_dir: str | None, output_format: str) -> Path:
+def voice_folder(name: str | None) -> str:
+    from indextts.utils.presets import safe_preset_name
+
+    if not name:
+        return UNASSIGNED_FOLDER
+    folder = safe_preset_name(name)
+    if folder.casefold() in STUDIO_WORK_FOLDERS | {UNASSIGNED_FOLDER} or re.fullmatch(
+        r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?", folder, re.I,
+    ):
+        return folder.replace(".", "_") + "_"
+    return folder
+
+
+def result_directory(root: str | Path, custom_dir: str | None = None, *, voice_preset: str | None = None) -> Path:
+    if custom_dir and custom_dir.strip():
+        return directory_path(root, custom_dir)
+    base = directory_path(root, load_settings(root)["default_output_dir"])
+    folder = base / voice_folder(voice_preset)
+    if folder.resolve() != folder:
+        raise ValueError("输出子文件夹指向其他位置，请检查路径：" + str(folder))
+    return folder
+
+
+def make_output_path(root: str | Path, custom_dir: str | None, output_format: str,
+                     *, voice_preset: str | None = None) -> Path:
     fmt = normalize_format(output_format)
-    directory = resolve_output_dir(root, custom_dir)
+    directory = _resolve_dir_value(root, str(result_directory(root, custom_dir, voice_preset=voice_preset)))
     stamp = time.strftime("%Y%m%d_%H%M%S")
     for _ in range(20):
         name = "IndexTTS_" + stamp + "_" + secrets.token_hex(2) + "." + fmt

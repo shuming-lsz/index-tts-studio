@@ -895,6 +895,7 @@ torch-compile = [
 ]
 webui = [
     { name = "gradio" },
+    { name = "markdown-it-py" },
 ]
 
 [package.metadata]
@@ -915,6 +916,7 @@ requires-dist = [
     { name = "json5", specifier = "==0.10.0" },
     { name = "keras", specifier = "==2.9.0" },
     { name = "librosa", specifier = "==0.10.2.post1" },
+    { name = "markdown-it-py", marker = "extra == 'webui'", specifier = "==4.0.0" },
     { name = "matplotlib", specifier = "==3.10.0" },
     { name = "modelscope", specifier = "==1.27.0" },
     { name = "munch", specifier = "==4.0.0" },
