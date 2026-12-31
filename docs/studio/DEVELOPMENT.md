@@ -18,7 +18,7 @@ packaging/
   tts_window.py           原生窗口启动器（被冻结进 exe，必须自包含）
   build.ps1               可复现的 PyInstaller 构建脚本
   build_installer.ps1     查找 ISCC 并编译 installer.iss
-  installer.iss           离线安装包脚本（Inno Setup 6.7+）
+  installer.iss           离线版和轻量版安装脚本（Inno Setup 6.7+）
   version_info.txt        exe 版本资源（0.1.2）
   model_manifest.json     20 个模型文件的 size + SHA-256
   ChineseSimplified.isl   安装向导简体中文翻译
@@ -60,6 +60,7 @@ dev-artifacts/            ★ 本地归档（gitignore）：旧截图、旧 exe 
 ### 启动器路径解析（packaging/tts_window.py）
 
 - 安装目录：`INDEXTTS_HOME` → exe 所在目录及其候选祖先/子目录 → 源码位置 → 当前目录；判断依据是存在 `webui.py` 和 `.venv/Scripts/python.exe`。
+  轻量版使用启动器所在目录，凭安装时生成的 `packaging/lightweight-install.txt`、随附 Python 和 uv 识别安装，即使 `.venv` 尚未创建。源码目录只存放标记模板 `packaging/lightweight-install.txt.in`。
 - 中文路径：wetext 的 C++ FST 加载不认非 ASCII 路径。`choose_workdir()` 优先复用已有 Junction（例如 `D:\IndexTTS`），其次在盘符根创建 `IndexTTS` / `IndexTTS_Studio`，再退回 Windows 8.3 短路径；都失败才原路径运行。可用 `INDEXTTS_WORKDIR` 手动指定（必须指向同一目录）。
 - 端口：`_preferred_port()` 读 `INDEXTTS_PORT`（默认 7860）；`find_existing_instance()` 扫描 10 个端口找健康实例并复用；`choose_port()` 用 bind 探测下一个空闲端口。
 - 就绪检查：`fetch_health(port)` 请求 `/api/v1/health` 并校验 `status=ok` 且 `service` 含 `IndexTTS`，不再用首页 200 判断。
@@ -80,7 +81,7 @@ dev-artifacts/            ★ 本地归档（gitignore）：旧截图、旧 exe 
 ## 常用命令
 
 ```powershell
-cd D:\AI工具\index-tts
+cd D:\AI工具\声笺
 # 一键测试（不加载模型、不占显存；FastAPI TestClient + FakeTTS）
 scripts\test.cmd
 
@@ -91,10 +92,10 @@ start-webui.cmd
 cd /d D:\IndexTTS
 .venv\Scripts\python.exe -u webui.py --host 127.0.0.1 --port 7860
 
-# 重打启动器 exe（需要 packaging\.buildenv；产物覆盖根目录 IndexTTS 2.5.exe）
+# 重打启动器 exe（需要 packaging\.buildenv；产物为根目录的 声笺.exe）
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
 
-# 重打离线安装包（需要 Inno Setup 6.7+；产物 dist\IndexTTS-Studio-Setup-0.1.1.exe）
+# 重打离线安装包（需要 Inno Setup 6.7+；产物 dist\声笺-Setup-1.0.exe）
 # 未装时：winget install --id JRSoftware.InnoSetup --exact
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1
 
@@ -134,6 +135,8 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 > 上面第 1–4 步的版本号/体积/测试数是 0.1.0 时期的历史记录；当前状态以第 5 步为准。
 
 ## 第 3 步：离线安装包（Inno Setup）
+
+构建轻量版时先运行 `packaging/build.ps1` 重新生成启动器，再执行 `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1 -Lightweight`。构建机的 PATH 需有 `uv.exe`，产物是 `dist\声笺-轻量版-安装程序-1.0.exe`。构建脚本在签名校验后把轻量版的 SHA-256 写入 `dist\SHA256SUMS.txt`。首次确认后，启动器用包内 uv 按 `uv.lock` 安装 WebUI 依赖，导入校验成功后记录锁文件指纹。轻量版默认使用端口 7870，模型检测和下载使用工作台的模型管理服务。
 
 - 产物：`dist\IndexTTS-Studio-Setup-0.1.0.exe`。`PrivilegesRequired=lowest`，默认 `%LOCALAPPDATA%\Programs\IndexTTS-Studio`，不需要管理员权限，可改路径；开始菜单/可选桌面图标/卸载入口。
 - 安装包内容：源码（webui.py、studio/、indextts/、tools/、backends/、examples/、tests/studio、docs/studio、scripts/）+ 预编译启动器 `IndexTTS 2.5.exe` + `.venv` + `runtime\python` + `runtime\bin\ffmpeg.exe` + `checkpoints/` + docs。**不含** `data/`、`dev-artifacts/`、`.git`、`.buildenv`、`.github`。

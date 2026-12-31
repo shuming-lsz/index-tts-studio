@@ -12,7 +12,9 @@ from pathlib import Path
 
 from . import batch, history, output
 
-_GENERATED_NAME = re.compile(r"IndexTTS_\d{8}_\d{6}_[a-f0-9]{4,8}(?:_\d+)*", re.I)
+_GENERATED_NAME = re.compile(r"IndexTTS_(?:\d{8}_\d{6}_[a-f0-9]{4,8}|job_[a-f0-9]{12})(?:_\d+)*", re.I)
+_BATCH_FOLDER = re.compile(r".+_[a-f0-9]{12}")
+_BATCH_LINE = re.compile(r"台词_[\w-]+(?:\.v\d+)?(?:_\d+)*")
 
 
 def _inventory(source: Path, destination: Path):
@@ -28,8 +30,10 @@ def _inventory(source: Path, destination: Path):
             continue
         folders.append((child, child.name))
     for folder, group in folders:
+        script_folder = folder != source and _BATCH_FOLDER.fullmatch(folder.name)
         for audio in sorted(folder.iterdir()):
-            if (audio.suffix.lower().lstrip(".") not in output.FORMATS or not _GENERATED_NAME.fullmatch(audio.stem)
+            generated = _GENERATED_NAME.fullmatch(audio.stem) or (script_folder and _BATCH_LINE.fullmatch(audio.stem))
+            if (audio.suffix.lower().lstrip(".") not in output.FORMATS or not generated
                     or not audio.is_file() or audio.resolve() != audio):
                 continue
             subtitle = audio.with_suffix(".srt")

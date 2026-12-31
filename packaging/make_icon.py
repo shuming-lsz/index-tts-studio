@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 S = 512
@@ -22,6 +24,7 @@ for x, top, bottom in bars:
     draw.rounded_rectangle((x, top, x+62, bottom), radius=31, fill=(255, 255, 255, 244))
 # little accent dot
 draw.ellipse((376, 254, 420, 298), fill=(255, 250, 221, 255))
-img.save(r'D:\AI工具\index-tts\packaging\app-icon.png')
-img.save(r'D:\AI工具\index-tts\packaging\app.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+packaging_dir = Path(__file__).resolve().parent
+img.save(packaging_dir / "app-icon.png")
+img.save(packaging_dir / "app.ico", sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
 print('icon saved')

@@ -36,15 +36,16 @@ def _normalize_peak(data: np.ndarray, peak_dbfs: float = PEAK_DBFS) -> np.ndarra
 
 
 def postprocess_wav(path: str | Path, *, normalize: bool = False,
-                    trim_silence: bool = False) -> Path:
+                    trim_silence: bool = False, pause_ms: int = 0) -> Path:
     """Apply the requested post-processing in place and return the path.
 
     Both options default to off, so callers that do not ask for them keep the
     0.1.3 behaviour exactly.  Peak normalisation targets -1 dBFS and silence
     trimming keeps 80 ms of padding so the speech edges are not clipped.
+    Optional line pauses are appended after all other processing.
     """
     src = Path(path)
-    if not (normalize or trim_silence):
+    if not (normalize or trim_silence or pause_ms):
         return src
     import soundfile as sf
 
@@ -55,6 +56,8 @@ def postprocess_wav(path: str | Path, *, normalize: bool = False,
         data = _trim_silence(data, int(sample_rate))
     if normalize:
         data = _normalize_peak(data)
+    if pause_ms:
+        data = np.pad(data, ((0, round(int(sample_rate) * pause_ms / 1000)), (0, 0)))
     tmp = src.with_name(src.name + ".post.tmp.wav")
     sf.write(str(tmp), data, int(sample_rate), format="WAV", subtype="PCM_16")
     os.replace(tmp, src)

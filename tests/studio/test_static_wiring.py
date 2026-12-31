@@ -45,17 +45,20 @@ def test_installer_script_is_offline_per_user_and_keeps_data():
     assert "checkpoints\\*" in text
     assert "runtime\\*" in text
     assert "env_check.cmd" in text
-    assert 'Source: "..\\IndexTTS 2.5.exe"' in text
+    assert '#define MyAppExeName "声笺.exe"' in text
+    assert 'Source: "..\\{#MyAppExeName}"' in text
 
 
 def test_signed_release_metadata_and_slim_installer_config():
     import studio
 
-    assert studio.__version__ == "0.1.5"
     installer = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8-sig")
     assert "AppPublisher=圆环科技部" in installer
     assert "VersionInfoCompany=圆环科技部" in installer
     assert f'#define MyAppVersion "{studio.__version__}"' in installer
+    version = tuple(map(int, studio.__version__.split(".")))
+    fixed_version = version + (0,) * (4 - len(version))
+    assert "VersionInfoVersion=" + ".".join(map(str, fixed_version)) in installer
     assert "Compression=zip/1" in installer
     assert "SolidCompression=no" in installer
     assert 'Excludes: "*.lib,*.h,*.hpp,*.pdb"' in installer
@@ -63,7 +66,9 @@ def test_signed_release_metadata_and_slim_installer_config():
     assert "sign_release.ps1" in installer and "packaging\\signing\\*" in installer
     info = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
     assert "'CompanyName', '圆环科技部'" in info
-    assert "filevers=(0, 1, 5, 0)" in info and "prodvers=(0, 1, 5, 0)" in info
+    assert f"filevers={fixed_version}" in info and f"prodvers={fixed_version}" in info
+    assert f"StringStruct('FileVersion', '{studio.__version__}')" in info
+    assert f"StringStruct('ProductVersion', '{studio.__version__}')" in info
     assert (ROOT / "packaging" / "sign_release.ps1").is_file()
     assert (ROOT / "packaging" / "signing" / "yuanhuan-code-signing.cer").is_file()
     assert (ROOT / "packaging" / "signing" / "cert-thumbprint.txt").is_file()

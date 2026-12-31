@@ -2,7 +2,7 @@
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
-title IndexTTS Studio - portable launcher
+title 声笺 - 便携启动器
 set "PYTHONUTF8=1"
 
 if not exist "runtime\python\python.exe" goto :missing
@@ -11,15 +11,15 @@ if not exist "scripts\finalize_install.py" goto :missing
 rem Re-pin .venv to the bundled runtime Python for this extraction path.
 "runtime\python\python.exe" "scripts\finalize_install.py"
 if errorlevel 1 (
-  echo [IndexTTS Studio] Failed to prepare the portable Python environment.
+  echo [声笺] 便携 Python 环境配置失败。
   pause
   exit /b 1
 )
 
-start "" "IndexTTS 2.5.exe"
+start "" "%~dp0声笺.exe"
 exit /b 0
 
 :missing
-echo [IndexTTS Studio] start-portable.cmd must stay in the extracted portable folder root.
+echo [声笺] 请从解压后的根目录运行 start-portable.cmd。
 pause
 exit /b 1

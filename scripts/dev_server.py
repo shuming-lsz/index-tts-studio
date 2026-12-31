@@ -38,14 +38,14 @@ def main() -> int:
     launcher = _load_launcher()
     root = launcher.find_root()
     if root is None:
-        print("找不到 IndexTTS 安装目录（需要 webui.py 和 .venv）。")
+        print("找不到声笺安装目录（需要 webui.py 和 .venv）。")
         return 1
     cwd = launcher.choose_workdir(root)
     preferred = launcher._preferred_port()
     existing = launcher.find_existing_instance(preferred)
     if existing is not None:
         url = launcher._base_url(existing)
-        print("IndexTTS Studio 已在运行：" + url)
+        print(f"{launcher.APP_NAME} 已在运行：{url}")
         try:
             webbrowser.open(url)
         except Exception:
@@ -53,7 +53,7 @@ def main() -> int:
         return 0
     port = launcher.choose_port(preferred)
     url = launcher._base_url(port)
-    print("IndexTTS Studio: " + url + "  (Ctrl+C 停止)")
+    print(f"{launcher.APP_NAME}  {url}  (Ctrl+C 停止)")
     watcher = threading.Thread(target=_open_when_ready, args=(launcher, port, url), daemon=True)
     watcher.start()
     env = os.environ.copy()

@@ -19,7 +19,7 @@ def _status(ok: bool) -> str:
 
 def main() -> int:
     print("=" * 60)
-    print("IndexTTS Studio 环境自检")
+    print("声笺环境自检")
     print("=" * 60)
     print("系统:", platform.platform())
     print("Python:", sys.version.split()[0], "=", sys.executable)

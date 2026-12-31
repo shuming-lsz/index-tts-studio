@@ -5,6 +5,7 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,6 +47,75 @@ def test_find_root_finds_checkout_from_source_location(tmp_path, monkeypatch, la
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(launcher, "__file__", str(checkout / "packaging" / "tts_window.py"))
     assert launcher.find_root() == checkout.resolve()
+
+
+def test_lightweight_install_is_found_before_runtime_setup(tmp_path, monkeypatch, launcher):
+    lite = tmp_path / "lite"
+    full = tmp_path / "full"
+    for path in (
+        lite / "webui.py", lite / "声笺.exe", lite / launcher._LITE_MARKER,
+        lite / launcher._RUNTIME_PYTHON, lite / launcher._UV_EXE, full / "webui.py",
+        full / launcher._VENV_PYTHON,
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(launcher.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(launcher.sys, "executable", str(lite / "声笺.exe"))
+    monkeypatch.setenv("INDEXTTS_HOME", str(full))
+    assert launcher.find_root() == lite.resolve()
+    assert not launcher._runtime_ready(lite)
+
+
+def test_frozen_launcher_uses_full_install_with_leftover_lightweight_marker(tmp_path, monkeypatch, launcher):
+    for relative in ("webui.py", "声笺.exe", launcher._VENV_PYTHON, launcher._LITE_MARKER):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    monkeypatch.setattr(launcher.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(launcher.sys, "executable", str(tmp_path / "声笺.exe"))
+    monkeypatch.delenv("INDEXTTS_HOME", raising=False)
+
+    assert launcher.find_root() == tmp_path.resolve()
+    assert not launcher._is_lightweight_install(tmp_path)
+
+
+def test_runtime_readiness_requires_success_stamp_for_current_lock(tmp_path, launcher):
+    lock = tmp_path / "uv.lock"
+    lock.write_text("original", encoding="ascii")
+    python = tmp_path / launcher._VENV_PYTHON
+    python.parent.mkdir(parents=True)
+    python.touch()
+    assert not launcher._runtime_ready(tmp_path)
+    marker = tmp_path / launcher._RUNTIME_MARKER
+    marker.write_text(launcher._runtime_stamp(tmp_path) + "\n", encoding="ascii")
+    assert launcher._runtime_ready(tmp_path)
+    lock.write_text("updated", encoding="ascii")
+    assert not launcher._runtime_ready(tmp_path)
+
+
+def test_visual_cpp_check_requires_all_runtime_libraries(tmp_path, monkeypatch, launcher):
+    def system_directory(buffer, _):
+        buffer.value = str(tmp_path)
+        return len(buffer.value)
+
+    missing = {"msvcp140.dll"}
+
+    def load_library(path):
+        dll = Path(path)
+        assert dll.parent == tmp_path
+        if dll.name in missing:
+            raise OSError(dll.name)
+
+    monkeypatch.setattr(
+        launcher.ctypes, "windll",
+        SimpleNamespace(kernel32=SimpleNamespace(GetSystemDirectoryW=system_directory)),
+        raising=False,
+    )
+    monkeypatch.setattr(launcher.ctypes, "WinDLL", load_library, raising=False)
+    assert not launcher._visual_cpp_available()
+    missing.clear()
+    assert launcher._visual_cpp_available()
 
 
 def test_data_dir_helpers_match_studio_paths(tmp_path, monkeypatch, launcher):

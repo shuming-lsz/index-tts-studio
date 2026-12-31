@@ -1,11 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tiny in-memory single-worker job queue for long-running TTS calls.
-
-The GPU still executes one inference at a time (_GENERATION_LOCK); this queue
-only adds an API contract: submit -> poll -> result, bounded pending queue,
-progress stages and best-effort cancellation. Job state is intentionally
-in-memory (a restart drops the queue, output files stay in data/outputs).
-"""
+"""Single-worker TTS queue with optional recovery of unfinished jobs."""
 from __future__ import annotations
 
 import json
@@ -68,6 +62,8 @@ class JobQueue:
     # ------------- public API -------------
     def submit(self, payload: dict, summary: dict | None = None) -> dict:
         with self._cv:
+            if self._stopped:
+                raise JobQueueFull("任务服务正在关闭，请重启后再试。")
             active = sum(1 for record in self._jobs.values() if record["status"] not in TERMINAL_STATUSES)
             if active >= self._max_pending:
                 raise JobQueueFull("排队任务已满（最多 " + str(self._max_pending) + " 个）。请稍后再试。")
@@ -88,9 +84,13 @@ class JobQueue:
             }
             self._jobs[job_id] = record
             self._pending.append(job_id)
-            self._prune()
+            try:
+                self._persist(required=True)
+            except (OSError, ValueError, TypeError):
+                self._pending.remove(job_id)
+                self._jobs.pop(job_id)
+                raise
             self._cv.notify_all()
-            self._persist()
             return self._snapshot(record)
 
     def get(self, job_id: str) -> dict:
@@ -120,27 +120,26 @@ class JobQueue:
             record = self._jobs.get(str(job_id))
             if record is None:
                 raise JobNotFound(job_id)
+            if record["status"] in TERMINAL_STATUSES:
+                return self._snapshot(record)
+            original = dict(record)
+            pending = list(self._pending)
             if record["status"] == "queued":
-                record["status"] = "canceled"
-                record["stage"] = "已取消"
-                record["cancel_requested"] = True
-                record["finished_ts"] = time.time()
-                try:
-                    self._pending.remove(record["id"])
-                except ValueError:
-                    pass
-                # A queued job never reaches the runner, so its "finally" will
-                # not run.  Hand its work directory to the cleanup callback.
-                payload_to_discard = record.get("payload")
+                record.update(status="canceled", stage="已取消", cancel_requested=True, finished_ts=time.time())
+                self._pending.remove(record["id"])
+                payload_to_discard = record["payload"]
                 record["payload"] = None
-                self._cv.notify_all()
-            elif record["status"] == "running":
-                # Best effort: the next tts progress callback raises JobCancelled.
-                record["cancel_requested"] = True
-                record["stage"] = "正在取消…"
-                self._cv.notify_all()
+            else:
+                # The next inference progress callback observes cancellation.
+                record.update(cancel_requested=True, stage="正在取消…")
+            try:
+                self._persist(required=True)
+            except (OSError, ValueError, TypeError):
+                record.update(original)
+                self._pending[:] = pending
+                raise
+            self._cv.notify_all()
             snapshot = self._snapshot(record)
-            self._persist()
         if payload_to_discard is not None:
             self._discard(payload_to_discard)
         return snapshot
@@ -154,12 +153,17 @@ class JobQueue:
             result = record.get("result")
             return dict(result) if isinstance(result, dict) else None
 
+    def active_payloads(self) -> list[dict]:
+        with self._cv:
+            return [dict(record["payload"]) for record in self._jobs.values()
+                    if isinstance(record.get("payload"), dict)]
+
     def close(self, timeout: float = 2.0) -> None:
         payloads_to_discard = []
         with self._cv:
             self._stopped = True
-            # Anything still queued is canceled rather than left ambiguous.
-            for job_id in list(self._pending):
+            # In-memory queues have no restart path for waiting work.
+            for job_id in self._pending if self._state_path is None else ():
                 record = self._jobs.get(job_id)
                 if record is not None and record["status"] == "queued":
                     record["status"] = "canceled"
@@ -170,7 +174,8 @@ class JobQueue:
                     if payload is not None:
                         payloads_to_discard.append(payload)
                         record["payload"] = None
-            self._pending.clear()
+            if self._state_path is None:
+                self._pending.clear()
             self._cv.notify_all()
             self._persist()
         for payload in payloads_to_discard:
@@ -179,7 +184,7 @@ class JobQueue:
             self._worker.join(timeout)
 
     def _restore(self) -> None:
-        """Load terminal jobs from a previous process (queued/running are not restored)."""
+        """Restore completed jobs and restart unfinished jobs from their saved inputs."""
         path = self._state_path
         if path is None or not path.is_file():
             return
@@ -196,43 +201,59 @@ class JobQueue:
             if not isinstance(row, dict):
                 continue
             job_id = str(row.get("id", ""))
-            if not job_id or row.get("status") not in TERMINAL_STATUSES:
+            status = row.get("status")
+            payload = row.get("payload")
+            if not job_id or (status not in TERMINAL_STATUSES and
+                              (status not in ("queued", "running") or not isinstance(payload, dict))):
                 continue
+            canceled = status not in TERMINAL_STATUSES and row.get("cancel_requested")
+            recovering = status not in TERMINAL_STATUSES and not canceled
             result = row.get("result")
             restored.append({
                 "id": job_id,
-                "status": row.get("status"),
-                "progress": float(row.get("progress", 1.0) or 1.0),
-                "stage": str(row.get("stage", "")),
+                "status": "queued" if recovering else "canceled" if canceled else status,
+                "progress": 0.0 if recovering else float(row.get("progress") or 0.0),
+                "stage": "已恢复，等待生成" if recovering else "已取消" if canceled else str(row.get("stage", "")),
                 "created_ts": row.get("created_ts"),
-                "started_ts": row.get("started_ts"),
-                "finished_ts": row.get("finished_ts"),
+                "started_ts": None if recovering else row.get("started_ts"),
+                "finished_ts": time.time() if canceled else row.get("finished_ts"),
                 "error": row.get("error"),
                 "result": result if isinstance(result, dict) else None,
-                "payload": None,
+                "payload": payload if recovering else None,
                 "summary": row.get("summary") if isinstance(row.get("summary"), dict) else {},
                 "cancel_requested": bool(row.get("cancel_requested", False)),
             })
         restored.sort(key=lambda r: float(r.get("created_ts") or 0.0))
-        for record in restored[-self._keep_finished:]:
-            self._jobs[record["id"]] = record
+        for record in restored:
+            job_id = record["id"]
+            self._jobs[job_id] = record
+            if record["status"] == "queued":
+                self._pending.append(job_id)
+        self._prune()
 
-    def _persist(self) -> None:
-        """Write finished jobs to state_path (payload is never written)."""
+    def _persist(self, *, required=False) -> bool:
+        """Persist active inputs and keep only the result and summary after completion."""
         path = self._state_path
         if path is None:
-            return
-        with self._cv:
-            rows = [dict(rec) for rec in self._jobs.values() if rec["status"] in TERMINAL_STATUSES]
-            for row in rows:
+            return True
+        rows = [dict(record) for record in self._jobs.values()]
+        for row in rows:
+            if row["status"] in TERMINAL_STATUSES:
                 row.pop("payload", None)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(json.dumps({"version": 1, "jobs": rows}, ensure_ascii=False), encoding="utf-8")
+            with tmp.open("w", encoding="utf-8") as stream:
+                json.dump({"version": 2, "jobs": rows}, stream, ensure_ascii=False, allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(tmp, path)
-        except OSError as exc:
+        except (OSError, ValueError, TypeError) as exc:
+            if required:
+                raise
             print("[Studio jobs] could not persist state: " + repr(exc), flush=True)
+            return False
+        return True
 
     # ------------- internals -------------
     def _discard(self, payload: dict) -> None:
@@ -298,7 +319,7 @@ class JobQueue:
             with self._cv:
                 while not self._pending and not self._stopped:
                     self._cv.wait()
-                if self._stopped and not self._pending:
+                if self._stopped:
                     return
                 if not self._pending:
                     continue
@@ -311,6 +332,7 @@ class JobQueue:
                 record["progress"] = max(float(record["progress"]), 0.01)
                 record["stage"] = "开始生成"
                 payload = record["payload"]
+                self._persist()
                 self._cv.notify_all()
             try:
                 result = self._runner(job_id, payload, self._progress_callback(job_id))
@@ -334,7 +356,10 @@ class JobQueue:
                     record["finished_ts"] = time.time()
             finally:
                 with self._cv:
-                    record["payload"] = None
                     self._prune()
+                    persisted = self._persist()
+                    if persisted:
+                        record["payload"] = None
                     self._cv.notify_all()
-                    self._persist()
+                if persisted and payload is not None and self._state_path is not None:
+                    self._discard(payload)

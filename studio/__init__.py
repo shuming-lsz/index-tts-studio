@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
-"""IndexTTS Studio: local voice workbench built on top of IndexTTS 2.5."""
+"""声笺, a local voice workbench built on IndexTTS."""
 
-__version__ = "0.1.5"
+APP_NAME = "声笺"
+__version__ = "1.0"
+APP_TITLE = f"{APP_NAME} {__version__} · 本地 AI 配音工作台"

@@ -11,7 +11,7 @@ def test_ui_theme_sync_is_wired_in_webui_api_and_launcher():
     assert 'ui-theme.txt' in api
     assert "reportUiTheme" in js and "/api/v1/ui-theme" in js
     assert "def _read_ui_theme(" in launcher
-    assert "SPLASH_DARK_CSS" in launcher and "_splash_html(splash_theme)" in launcher
+    assert "SPLASH_DARK_CSS" in launcher and "_splash_html(splash_theme, preparing)" in launcher
     assert 'data-theme="dark"' in launcher
 
 

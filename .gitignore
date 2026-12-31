@@ -54,7 +54,7 @@ desktop.ini
 /packaging/dist/
 /packaging/*.spec
 /packaging/installer-build*.log
-/IndexTTS 2.5.exe
+/声笺.exe
 
 # Local scratch archive (screenshots, old backups, one-off scripts)
 /dev-artifacts/

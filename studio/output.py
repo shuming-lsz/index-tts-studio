@@ -162,9 +162,19 @@ def result_directory(root: str | Path, custom_dir: str | None = None, *, voice_p
 
 
 def make_output_path(root: str | Path, custom_dir: str | None, output_format: str,
-                     *, voice_preset: str | None = None) -> Path:
+                     *, voice_preset: str | None = None, line_id: str | None = None) -> Path:
     fmt = normalize_format(output_format)
     directory = _resolve_dir_value(root, str(result_directory(root, custom_dir, voice_preset=voice_preset)))
+    if line_id is not None:
+        if not re.fullmatch(r"[\w-]{1,40}", line_id):
+            raise ValueError("台词编号无效。")
+        stem = "台词_" + line_id
+        candidate = directory / (stem + "." + fmt)
+        take = 1
+        while any(os.path.lexists(candidate.with_suffix("." + suffix)) for suffix in (*FORMATS, "srt")):
+            take += 1
+            candidate = directory / f"{stem}.v{take}.{fmt}"
+        return candidate
     stamp = time.strftime("%Y%m%d_%H%M%S")
     for _ in range(20):
         name = "IndexTTS_" + stamp + "_" + secrets.token_hex(2) + "." + fmt
@@ -237,6 +247,18 @@ def export_audio(wav_path: str | Path, dest_path: str | Path, output_format: str
         msg = (result.stderr or b"").decode("utf-8", errors="replace")[-600:]
         raise RuntimeError("ffmpeg 转换失败：" + msg)
     return dst
+
+
+def export_audio_atomic(wav_path, dest_path, output_format):
+    """Publish a completed encoded file in one filesystem operation."""
+    destination = Path(dest_path)
+    staging = destination.with_name(f".{destination.name}.partial")
+    try:
+        staging.unlink(missing_ok=True)
+        export_audio(wav_path, staging, output_format)
+        os.replace(staging, destination)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 def describe_settings(root: str | Path) -> dict:

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import json
+import threading
 import time
 
 import pytest
@@ -116,3 +118,50 @@ def test_api_jobs_survive_register_restart(studio, wav_factory):
         assert any(j["id"] == job_id for j in listed["jobs"])
     finally:
         client2.close()
+
+
+
+def test_api_restores_interrupted_job_with_original_seed_and_copied_reference(studio, wav_factory):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    entered, release = threading.Event(), threading.Event()
+    infer = studio.tts.infer
+
+    def hold_first(**kwargs):
+        entered.set()
+        assert release.wait(8)
+        return infer(**kwargs)
+
+    studio.tts.infer = hold_first
+    ref = wav_factory(studio.root / "ref.wav", seconds=0.3)
+    old = studio.api._JOB_QUEUE
+    try:
+        first = studio.local.post("/api/v1/jobs", data=tts_form(ref))
+        assert first.status_code == 202 and entered.wait(4)
+        second = studio.local.post("/api/v1/jobs", data=tts_form(ref, text="中断后恢复。"))
+        assert second.status_code == 202, second.text
+        job_id = second.json()["id"]
+        ref.unlink()
+        old.close(timeout=0)
+    finally:
+        release.set()
+        old.close(timeout=8)
+
+    state_file = studio.root / "data" / "jobs-state.json"
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    pending = next(row for row in state["jobs"] if row["id"] == job_id)
+    assert pending["status"] == "queued"
+    assert pending["payload"]["prompt_path"] != str(ref)
+    seed = pending["payload"]["seed"]
+    pending.update(status="running", progress=0.7, stage="生成中")
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+
+    studio.api._REGISTERED = False
+    app = FastAPI()
+    studio.api.register_studio_api(app, studio.tts, studio.root)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        restored = _wait_final(studio.api._JOB_QUEUE, job_id)
+        assert restored["status"] == "succeeded", restored
+        assert restored["result"]["seed"] == seed
+        assert client.get(restored["result"]["audio_url"]).content.startswith(b"RIFF")

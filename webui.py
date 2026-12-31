@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 from functools import partial
+from inspect import signature
 from pathlib import Path
 
 import warnings
@@ -22,7 +23,9 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
 sys.path.append(os.path.join(current_dir, "indextts"))
 
+from studio import APP_NAME, APP_TITLE, __version__
 from studio import batch as studio_batch
+from studio import script_tools as studio_script
 from studio import generation as studio_generation
 from studio import history as studio_history
 from studio import output as studio_out
@@ -66,7 +69,7 @@ parser.add_argument("--share", action="store_true", default=False, help="Enable 
 cmd_args = parser.parse_args()
 
 if cmd_args.host.strip().lower() not in ("127.0.0.1", "localhost", "::1"):
-    parser.error("IndexTTS Studio 只允许本机监听：--host 必须是 127.0.0.1、localhost 或 ::1。")
+    parser.error(f"{APP_NAME} 只允许本机监听：--host 必须是 127.0.0.1、localhost 或 ::1。")
 
 # Validate optional acceleration dependencies early, so missing extras fail
 # at startup instead of halfway through inference.
@@ -91,9 +94,11 @@ from studio.model_ui import register_model_ui, run_setup
 
 model_manager = ModelManager(Path(current_dir), STUDIO_DATA_DIR)
 
-def enter_model_setup(error):
-    model_manager.startup_error = f"模型启动失败：{error}"[:420]
-    print(model_manager.startup_error, flush=True)
+def enter_model_setup(error, *, model_missing=False):
+    message = f"模型启动失败：{error}"[:420]
+    if not model_missing or cmd_args.model_dir or cmd_args.version:
+        model_manager.startup_error = message
+    print(message, flush=True)
     if __name__ == "__main__":
         run_setup(model_manager, cmd_args.host, cmd_args.port)
     sys.exit(1)
@@ -105,7 +110,7 @@ try:
     if not model_manager.core_ready(model_choice.version, model_choice.path):
         raise ValueError("模型目录缺少必要的权重或配置。请在模型管理中下载，或检查指定的目录。")
 except (OSError, ValueError) as exc:
-    enter_model_setup(exc)
+    enter_model_setup(exc, model_missing=isinstance(exc, ValueError))
 
 IS_V25 = cmd_args.version == "2.5"
 IS_EXTERNAL = cmd_args.version not in INDEX_MODELS
@@ -822,12 +827,32 @@ def generation_request(
     return snapshot, str(mode), int(seed) if seed is not None else -1, custom_output_dir
 
 
-def render_saved_generation(snapshot, mode, seed, text, output_dir, progress, *, source="ui", **metadata):
+def render_saved_generation(snapshot, mode, seed, text, output_dir, progress, *, source="ui", line_id=None,
+                            destination=None, spoken_text=None, **metadata):
+    if spoken_text and spoken_text != text:
+        metadata["spoken_text"] = spoken_text
+    def archive(saved):
+        try:
+            studio_generation.record(
+                STUDIO_DATA_DIR, source=source, text=text, mode=mode, output=saved,
+                seed=seed, snapshot=snapshot, **metadata,
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            print("[Studio] history write failed: " + repr(exc), flush=True)
+            gr.Warning("音频已保存，写入生成历史时出错。")
+
+    if destination is not None:
+        with studio_out.OUTPUT_LOCK:
+            destination = studio_out.relocated_path(STUDIO_DATA_DIR, destination)
+            if destination.is_file():
+                archive(destination)
+                return str(destination)
     if not str(text or "").strip():
         raise gr.Error("请输入要合成的文本。")
     try:
         infer_kwargs = studio_generation.restore(
-            STUDIO_DATA_DIR, snapshot, current_model_version(), text, revision=model_choice.history_revision,
+            STUDIO_DATA_DIR, snapshot, current_model_version(), spoken_text or text,
+            revision=model_choice.history_revision,
         )
         fmt = snapshot["format"]
     except (KeyError, TypeError, OSError, ValueError) as exc:
@@ -843,29 +868,24 @@ def render_saved_generation(snapshot, mode, seed, text, output_dir, progress, *,
             output = tts.infer(**infer_kwargs, verbose=cmd_args.verbose)
         if not output or not os.path.isfile(output):
             raise gr.Error("生成失败：没有产生 WAV 文件。")
-        if snapshot["normalize_loudness"] or snapshot["trim_silence"]:
+        pause_ms = snapshot.get("pause_ms", 0)
+        if snapshot["normalize_loudness"] or snapshot["trim_silence"] or pause_ms:
             try:
                 studio_audio_post.postprocess_wav(
-                    output, normalize=snapshot["normalize_loudness"], trim=snapshot["trim_silence"],
+                    output, normalize=snapshot["normalize_loudness"], trim_silence=snapshot["trim_silence"],
+                    pause_ms=pause_ms,
                 )
             except Exception as exc:
                 raise gr.Error("音频后期处理失败：" + str(exc)) from exc
         with studio_out.OUTPUT_LOCK:
             try:
-                saved = studio_out.make_output_path(
-                    STUDIO_DATA_DIR, output_dir, fmt, voice_preset=snapshot.get("voice_preset"),
+                saved = destination or studio_out.make_output_path(
+                    STUDIO_DATA_DIR, output_dir, fmt, voice_preset=snapshot.get("voice_preset"), line_id=line_id,
                 )
-                studio_out.export_audio(output, saved, fmt)
+                studio_out.export_audio_atomic(output, saved, fmt)
             except Exception as exc:
                 raise gr.Error("输出文件保存失败：" + str(exc)) from exc
-            try:
-                studio_generation.record(
-                    STUDIO_DATA_DIR, source=source, text=text, mode=mode, output=saved,
-                    seed=seed, snapshot=snapshot, **metadata,
-                )
-            except (OSError, TypeError, ValueError) as exc:
-                print("[Studio] history write failed: " + repr(exc), flush=True)
-                gr.Warning("音频已保存，写入生成历史时出错。")
+            archive(saved)
     return str(saved)
 
 
@@ -910,7 +930,7 @@ def generation_progress(progress):
     return report
 
 
-def result_updates(saved, seed, language, *, replay=False):
+def result_updates(saved, seed, language, *, transcript, replay=False):
     with studio_out.OUTPUT_LOCK:
         saved = str(studio_out.relocated_path(STUDIO_DATA_DIR, saved))
         preview = output_audio.move_resource_to_block_cache(saved)
@@ -918,7 +938,7 @@ def result_updates(saved, seed, language, *, replay=False):
     return (
         gr.update(value=preview, visible=True), gr.update(value=saved),
         gr.update(value=preview), gr.update(visible=True),
-        f"{status} · seed {seed}", saved, language,
+        f"{status} · seed {seed}", saved, language, transcript,
         gr.update(visible=False), "", "",
         gr.update(value="生成当前台词" if replay else "重新生成"),
     )
@@ -927,7 +947,10 @@ def result_updates(saved, seed, language, *, replay=False):
 def generate_current_result(progress=gr.Progress(), *values):
     progress(0, desc="正在等待模型")
     *generation_values, voice_preset = values
-    return result_updates(*generate_from_inputs(generation_values, generation_progress(progress), voice_preset=voice_preset))
+    return result_updates(
+        *generate_from_inputs(generation_values, generation_progress(progress), voice_preset=voice_preset),
+        transcript=generation_values[2],
+    )
 
 
 def replay_history(selected, output_dir, progress=gr.Progress()):
@@ -940,8 +963,10 @@ def replay_history(selected, output_dir, progress=gr.Progress()):
     saved = render_saved_generation(
         snapshot, item.get("mode", ""), seed, item["text"], output_dir,
         generation_progress(progress), source="replay", replay_of=item["id"],
+        project=item.get("project", ""), row_id=item.get("row_id"), voice_preset=item.get("voice_preset"),
+        batch_id=item.get("batch_id"), batch_role=item.get("batch_role"), spoken_text=item.get("spoken_text"),
     )
-    return result_updates(saved, seed, snapshot["inference"].get("lang"), replay=True)
+    return result_updates(saved, seed, snapshot["inference"].get("lang"), transcript=item["text"], replay=True)
 
 
 def open_result_folder(saved_path):
@@ -958,25 +983,119 @@ def open_result_folder(saved_path):
 _BATCH_STATUS = {"pending": "待生成", "running": "中断，待重试", "completed": "已完成", "failed": "失败"}
 
 
-def new_batch(text, values, *, voice_preset=None):
-    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
-    if not lines:
-        raise gr.Error("请至少输入一行台词。")
-    snapshot, mode, seed, output_dir = generation_request(*values, voice_preset=voice_preset)
+def batch_role_settings(role, values, available_presets, *, baseline=None):
+    options = dict(signature(generation_request).bind(*values).arguments)
+    if baseline:
+        source = baseline["settings"]
+        options.update(
+            lang_choice=source["inference"].get("lang"),
+            duration_factor=source["inference"].get("duration_factor", 1.0),
+            output_format=source["format"], seed=baseline["seed"],
+            normalize_loudness=source["normalize_loudness"], trim_silence=source["trim_silence"],
+            custom_output_dir=baseline["output_dir"],
+        )
+    if IS_KOKORO:
+        if role not in KOKORO_VOICES:
+            raise ValueError(f"找不到 Kokoro 音色「{role}」。请填写音色代码。")
+        options["builtin_voice"] = role
+        return generation_request(**options)
+    name = safe_preset_name(role)
+    if name not in available_presets or not (preset := load_preset(name)):
+        raise ValueError(f"找不到角色「{role}」对应的音色档案。")
+    mode = int(preset.get("emo_control_method") or 0)
+    if not IS_EXTERNAL and mode == 3 and not LOAD_QWEN_EMO:
+        raise ValueError(f"角色「{role}」使用情感描述文本，请先启用 QwenEmotion。")
+    if not IS_EXTERNAL and mode == 1 and not preset.get("emo_audio"):
+        raise ValueError(f"角色「{role}」的音色档案缺少情感参考音频。")
+    vector = (list(preset.get("emo_vector") or []) + [0.0] * 8)[:8]
+    options.update(
+        voice_preset=name, prompt=preset.get("prompt_audio") or None,
+        emo_control_method=mode, emo_ref_path=preset.get("emo_audio") or None,
+        emo_weight=preset.get("emo_weight", 0.65), emo_text=preset.get("emo_text", ""),
+        emo_random=preset.get("emo_random", False),
+        **{f"vec{index}": value for index, value in enumerate(vector, 1)},
+    )
+    for key, value in preset.get("advanced_params", {}).items():
+        if key in ("max_text_tokens_per_segment", "do_sample", "top_p", "top_k", "temperature",
+                   "length_penalty", "num_beams", "repetition_penalty", "max_mel_tokens"):
+            options[key] = value
+    if IS_QWEN:
+        options["ref_text"] = None
+    if HAS_VOICE_DESIGN:
+        options.update(
+            voice_design_mode="reference" if preset.get("prompt_audio") else "description",
+            voice_description=preset.get("voice_description") or "",
+            voice_avoid=preset.get("voice_avoid") or "",
+        )
+    return generation_request(**options)
+
+
+def validate_script_language(item):
+    language = item.get("lang", "").upper()
+    if language and (not HAS_LANGUAGE_MENU or language not in ACTIVE_LANGUAGES):
+        raise ValueError(f"台词 {item['id']} 的语言「{language}」不适用于当前模型。")
+
+
+def new_batch(text, values, *, voice_preset=None, csv_path=None, project=""):
+    project = (project or "").strip()
     try:
-        folder = studio_out.result_directory(STUDIO_DATA_DIR, output_dir, voice_preset=snapshot.get("voice_preset"))
-        folder = studio_out.resolve_output_dir(STUDIO_DATA_DIR, str(folder))
+        if any(ord(char) < 32 for char in project):
+            raise ValueError("项目名称不能包含换行或控制字符。")
+        script, roles, timeline = None, None, None
+        if csv_path and str(text or "").strip():
+            raise ValueError("请清空手动台词框，或移除脚本文件后再创建批次。")
+        if csv_path and Path(csv_path).suffix.lower() == ".csv":
+            script = studio_batch.read_script(csv_path)
+            roles = {}
+            available_presets = set(list_presets())
+            for item in script:
+                validate_script_language(item)
+                role = item["role"]
+                if role not in roles:
+                    snapshot, mode, seed, output_dir = batch_role_settings(role, values, available_presets)
+                    roles[role] = {"settings": snapshot, "mode": mode, "seed": seed}
+            first = roles[script[0]["role"]]
+            snapshot, mode, seed = first["settings"], first["mode"], first["seed"]
+            folder = studio_out.resolve_output_dir(STUDIO_DATA_DIR, output_dir)
+            lines = [item["text"] for item in script]
+        else:
+            if csv_path:
+                if Path(csv_path).suffix.lower() != ".srt":
+                    raise ValueError("请输入台词，或上传 CSV / SRT。")
+                timeline = studio_script.read_srt(csv_path)
+            lines = ([item["text"] for item in timeline] if timeline else
+                     [line.strip() for line in str(text or "").splitlines() if line.strip()])
+            if not lines:
+                raise ValueError("请至少输入一条台词，或上传 CSV / SRT。")
+            snapshot, mode, seed, output_dir = generation_request(*values, voice_preset=voice_preset)
+            folder = studio_out.result_directory(STUDIO_DATA_DIR, output_dir, voice_preset=snapshot.get("voice_preset"))
+            folder = studio_out.resolve_output_dir(STUDIO_DATA_DIR, str(folder))
         return studio_batch.create(
             STUDIO_DATA_DIR, lines, snapshot, mode, seed, folder, use_default_output=not (output_dir or "").strip(),
+            project=project, script=script, roles=roles, timeline=timeline,
         )
-    except (OSError, ValueError) as exc:
-        raise gr.Error("无法保存批次：" + str(exc)) from exc
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise gr.Error("无法创建批次：" + str(exc)) from exc
 
 
-def batch_row_view(batch, selection, busy=False):
+_LINE_EMOTION_CHOICES = [
+    ("沿用角色设置", "inherit"), ("跟随参考", "same"), ("喜", "happy"), ("怒", "angry"),
+    ("哀", "sad"), ("惧", "afraid"), ("厌恶", "disgusted"), ("低落", "melancholic"),
+    ("惊喜", "surprised"), ("平静", "calm"),
+]
+
+
+def batch_row_view(batch, selection, busy=False, *, take_path=None):
     rows = studio_batch.selected_rows(batch, selection) if batch else []
     row = rows[0] if len(rows) == 1 else None
+    takes = studio_batch.takes_for(batch, row, data_dir=STUDIO_DATA_DIR) if row and not busy else []
     result = row["result"] if row else None
+    if take_path:
+        result = next((take for take in takes if take["path"] == take_path), result)
+    choices = [
+        (Path(take["path"]).name + (" · 定稿" if take["path"] == row.get("pinned") else ""), take["path"])
+        for take in reversed(takes) if studio_out.relocated_path(STUDIO_DATA_DIR, take["path"]).is_file()
+    ]
     path = result["path"] if result else ""
     preview = _ab_audio_value(path)
     notes = []
@@ -984,15 +1103,21 @@ def batch_row_view(batch, selection, busy=False):
         notes.append(row["error"])
     if result and not preview:
         notes.append("上次输出文件已移动或删除。")
-    elif result and row["status"] != "completed":
-        previous_text = result.get("text")
-        notes.append("播放器对应上次成功生成的版本。" if not previous_text else f"上次成功的台词：{previous_text}")
+    elif result and result.get("text") != row["text"]:
+        notes.append(f"此版本的台词：{result.get('text') or '未记录'}")
+    elif result and path == row.get("pinned"):
+        notes.append("已设为交付定稿。")
     heading = "### 台词详情"
     if row:
-        heading = f"### 第 {row['id']:0>2} 条"
+        heading = f"### 台词 {html.escape(str(row['id']))}"
+        if row.get("role"):
+            heading += " · " + html.escape(row["role"])
         if result:
             heading += f"\n\n音频 seed {result['seed']}"
     editable = bool(row) and not busy
+    options = row.get("line_options", {}) if row else {}
+    review = row.get("review", {}) if row else {}
+    spoken = row.get("spoken_text", "") if row else ""
     return (
         heading, gr.update(visible=not row), gr.update(visible=bool(row)),
         gr.update(value=row["text"] if row else "", interactive=editable),
@@ -1000,6 +1125,18 @@ def batch_row_view(batch, selection, busy=False):
         gr.update(value="\n".join(notes), visible=bool(notes)),
         gr.update(visible=bool(preview)),
         gr.update(value=preview), gr.update(value=preview), gr.update(value=path), path,
+        gr.update(choices=choices, value=path if any(value == path for _, value in choices) else None,
+                  visible=bool(choices), interactive=editable),
+        gr.update(visible=bool(choices), interactive=bool(preview and editable and path != row.get("pinned"))),
+        gr.update(value=spoken, visible=bool(spoken)),
+        gr.update(value=options.get("duration_factor"), interactive=editable and HAS_DURATION_CONTROL),
+        gr.update(value=options.get("emotion", "inherit"), interactive=editable and not IS_EXTERNAL),
+        gr.update(value=options.get("strength", 0.65), interactive=editable and not IS_EXTERNAL),
+        gr.update(value=options.get("pause_ms", 0), interactive=editable),
+        gr.update(interactive=editable),
+        gr.update(value=review.get("state", "pending"), interactive=editable),
+        gr.update(value=review.get("note", ""), interactive=editable),
+        gr.update(interactive=editable),
     )
 
 
@@ -1011,16 +1148,22 @@ def batch_view(batch, selection=(), *, busy=False, running_row=None, message="",
     for row in rows:
         result = row["result"]
         label = "生成中" if row["id"] == running_row else _BATCH_STATUS[row["status"]]
-        if result and row["status"] != "completed":
+        if result and row.get("pinned"):
+            label += " · 有定稿"
+        elif result and row["status"] != "completed":
             label += " · 有上次音频"
+        review = row.get("review", {}).get("state")
+        if review in ("approved", "retake"):
+            label += " · " + studio_script.REVIEW_STATES[review]
         status = html.escape(row["status"])
         table.append([
-            row["id"], row["text"],
+            row["id"], row.get("role") or (batch["settings"].get("voice_preset") or "—"), row["text"],
             f'<span class="studio-batch-status" data-status="{status}">{label}</span>',
             Path(result["path"]).name if result else "—",
         ])
         preview = row["text"][:32] + ("…" if len(row["text"]) > 32 else "")
-        choices.append((row["id"] + " · " + preview + " · " + label, row["id"]))
+        choice = " · ".join(part for part in (row["id"], row.get("role"), preview, label) if part)
+        choices.append((choice, row["id"]))
     pending = sum(row["status"] == "pending" for row in rows)
     failed = sum(row["status"] in ("failed", "running") and row["id"] != running_row for row in rows)
     summary = ""
@@ -1031,7 +1174,12 @@ def batch_view(batch, selection=(), *, busy=False, running_row=None, message="",
         seed_label = "随机" if batch["seed"] < 0 else str(batch["seed"])
         summary = f"{len(rows)} 条台词 · {done} 条完成 · {failed} 条待重试 · {pending} 条待生成"
         summary += f"\n\n{snapshot['format'].upper()}"
-        summary += f" · {language}" if language else ""
+        if "roles" in batch:
+            summary += f" · {len(batch['roles'])} 个角色"
+        elif language:
+            summary += f" · {language}"
+        if batch.get("project"):
+            summary += " · " + html.escape(batch["project"])
         summary += f" · 初始 seed {seed_label}"
     picker = (gr.update(choices=batches, value=batch["id"], interactive=True) if batches is not None
               else gr.update(interactive=not busy))
@@ -1044,26 +1192,88 @@ def batch_view(batch, selection=(), *, busy=False, running_row=None, message="",
         gr.update(interactive=pending and not busy),
         gr.update(interactive=failed and not busy),
         gr.update(interactive=bool(selected) and not busy),
+        gr.update(visible=busy, interactive=busy),
+        gr.update(visible=bool(batch and batch.get("run")) and not busy, interactive=not busy),
         gr.update(interactive=not busy), picker,
         gr.update(interactive=not busy), gr.update(interactive=not busy),
         batch["id"] if batch else "",
+        gr.update(visible=bool(batch and "roles" in batch)),
+        gr.update(interactive=not busy), gr.update(interactive=not busy),
+        gr.update(value=None, visible=False),
+        gr.update(value=studio_script.glossary_text(studio_script.glossary_for(STUDIO_DATA_DIR, batch)) if batch else "",
+                  interactive=not busy),
+        gr.update(interactive=not busy),
+        gr.update(visible=any(row.get("start_ms") is not None for row in rows)),
+        gr.update(value=None, visible=False), gr.update(value=None, visible=False),
+        gr.update(value=None, visible=False), [], [], "",
+        gr.update(interactive=any(row.get("review", {}).get("state") == "retake" for row in rows) and not busy),
         *batch_row_view(batch, selected, busy),
     )
 
 
-def run_batch_rows(batch, rows, use_new_seed, progress):
-    def render(row):
-        return render_saved_generation(
-            batch["settings"], batch["mode"], row["seed"], row["text"],
-            None if batch.get("use_default_output") else batch["output_dir"],
-            None, source="batch", batch_id=batch["id"], row_id=row["id"],
+_batch_pause = {}
+
+
+def run_batch_rows(batch, rows, use_new_seed, progress, *, should_pause=None, remember_run=False):
+    script = "roles" in batch
+    folder = studio_batch.output_folder(STUDIO_DATA_DIR, batch)
+    checked, issues = set(), []
+    try:
+        studio_out.resolve_output_dir(STUDIO_DATA_DIR, str(folder))
+        if batch["settings"]["format"] != "wav" and not studio_out.find_ffmpeg():
+            issues.append("找不到用于导出 MP3 或 FLAC 的 ffmpeg。")
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        issues.append("输出设置：" + str(exc))
+    for row in rows:
+        role = row.get("role") or batch["settings"].get("voice_preset") or "参考音色"
+        if role in checked:
+            continue
+        checked.add(role)
+        try:
+            snapshot, _ = studio_batch.row_settings(batch, row)
+            inference = studio_generation.restore(
+                STUDIO_DATA_DIR, snapshot, current_model_version(), row["text"], revision=model_choice.history_revision,
+            )
+            if inference.get("use_emo_text") and not LOAD_QWEN_EMO:
+                raise ValueError("需要启用 QwenEmotion。")
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            issues.append(f"{role}：{exc}")
+    if issues:
+        raise gr.Error("批次检查失败：\n" + "\n".join(issues))
+
+    def prepare(row):
+        snapshot, _ = studio_batch.row_settings(batch, row)
+        destination = studio_batch.output_folder(STUDIO_DATA_DIR, batch)
+        return studio_out.make_output_path(
+            STUDIO_DATA_DIR, str(destination), snapshot["format"], line_id=row["id"] if script else None,
         )
 
-    steps = studio_batch.generate_rows(STUDIO_DATA_DIR, batch, rows, use_new_seed=use_new_seed, render=render)
+    def render(row):
+        snapshot, mode = studio_batch.row_settings(batch, row)
+        snapshot, mode = studio_script.apply_line_options(
+            snapshot, mode, row.get("line_options"), getattr(tts, "normalize_emo_vec", None),
+        )
+        attempt = row["attempt"]
+        return render_saved_generation(
+            snapshot, mode, row["seed"], row["text"], None, None, source="batch",
+            destination=attempt["path"], generation_id=attempt["id"], batch_id=batch["id"], row_id=row["id"],
+            batch_role=row.get("role"), project=batch.get("project") or batch["title"],
+            spoken_text=row.get("spoken_text"),
+            voice_preset=row.get("role") or snapshot.get("voice_preset") or snapshot["inference"].get("voice"),
+        )
+
+    if remember_run and not batch.get("run"):
+        batch["run"] = {"remaining": [row["id"] for row in rows], "new_seed": use_new_seed}
+        studio_batch.save(STUDIO_DATA_DIR, batch)
+    steps = studio_batch.generate_rows(
+        STUDIO_DATA_DIR, batch, rows, use_new_seed=use_new_seed, render=render, should_pause=should_pause,
+        remember_run=remember_run, prepare=prepare,
+    )
     for index, row in enumerate(steps, start=1):
-        progress((index - 1, len(rows)), desc=f"正在生成第 {row['id']} 条")
+        progress((index - 1, len(rows)), desc=f"正在生成台词 {row['id']}")
         yield row["id"]
-    progress(1, desc="批量生成完成")
+    if not (should_pause and should_pause()):
+        progress(1, desc="批量生成完成")
 
 
 def gen_batch(batch_text, progress=gr.Progress(), *values):
@@ -1078,14 +1288,17 @@ def gen_batch(batch_text, progress=gr.Progress(), *values):
     return gr.update(value="\n".join(report))
 
 
-def make_subtitle(audio_path, lang_choice):
-    """Build an SRT for the current generation result with Whisper (CPU)."""
+def make_subtitle(audio_path, lang_choice, transcript=None):
+    """Build an SRT with the generated script and Whisper speech timing."""
     path = studio_out.relocated_path(STUDIO_DATA_DIR, audio_path) if audio_path else None
     if not path or not path.is_file():
         gr.Warning("请先生成语音，再导出字幕。")
         return gr.update(value="未找到当前生成结果。"), gr.update(value="")
     try:
-        result = studio_subtitles.generate_srt(path, language=None if lang_choice == "AUTO" else lang_choice or None)
+        options = {"transcript": transcript} if transcript else {}
+        result = studio_subtitles.generate_srt(
+            path, language=None if lang_choice == "AUTO" else lang_choice or None, **options,
+        )
     except Exception as exc:
         print("[Studio] subtitle failed: " + repr(exc), flush=True)
         return gr.update(value="字幕生成失败：" + str(exc)[:300]), gr.update(value="")
@@ -1098,7 +1311,10 @@ def make_subtitle(audio_path, lang_choice):
             srt_path.write_text(srt + "\n", encoding="utf-8")
     except OSError as exc:
         return gr.update(value="字幕内容已生成，但保存文件失败：" + str(exc)[:200]), gr.update(value=srt)
-    return gr.update(value="已保存到音频所在文件夹：" + srt_path.name), gr.update(value=srt)
+    message = "已保存到音频所在文件夹：" + srt_path.name
+    if result.get("alignment") == "script_estimated":
+        message += "。识别结果与原稿匹配较少，时间为估算值，请核对。"
+    return gr.update(value=message), gr.update(value=srt)
 
 
 def _ab_audio_value(path):
@@ -1192,14 +1408,17 @@ def choose_default_output_dir(current_value):
     return gr.update(value=chosen)
 
 
-def _history_choices(limit=studio_history.MAX_ENTRIES):
+def _history_choices(query="", project="", role="", favorites=False):
     choices = []
-    for item in studio_history.recent(STUDIO_DATA_DIR, limit):
+    for item in studio_history.search(STUDIO_DATA_DIR, query=query, project=project, role=role, favorites=favorites):
         text = str(item.get("text", "")).replace("\n", " ").strip()
         if len(text) > 32:
             text = text[:32] + "…"
         stamp = str(item.get("time", ""))[5:19]
-        label = (stamp + " · " + (text or "（无文本）") + " · " + str(item.get("lang") or "")) if stamp else (text or "（无文本）")
+        label = " · ".join(str(value) for value in (
+            "★" if item.get("favorite") else "", stamp, item.get("project"), item.get("voice_preset"),
+            item.get("row_id"), text or "（无文本）", item.get("lang"),
+        ) if value)
         choices.append((label, str(item.get("id", ""))))
     return choices
 
@@ -1210,11 +1429,16 @@ def history_message(choices):
     return "选一条复用台词或按原设置重新生成，选两到六条对比试听。"
 
 
-def refresh_history(selected):
-    choices = _history_choices()
+def refresh_history(selected, query="", project="", role="", favorites=False):
+    choices = _history_choices(query, project, role, favorites)
     available = {entry_id for _, entry_id in choices}
     selection = [entry_id for entry_id in (selected or []) if entry_id in available]
-    return gr.update(choices=choices, value=selection), history_message(choices)
+    message = history_message(choices)
+    if not choices and (query or project or role or favorites):
+        message = "没有符合条件的生成记录。"
+    elif len(choices) == studio_history.MAX_ENTRIES:
+        message += f" 当前最多显示 {studio_history.MAX_ENTRIES} 条，可缩小搜索范围。"
+    return gr.update(choices=choices, value=selection), message
 
 
 def selected_history(selected):
@@ -1440,12 +1664,12 @@ def designer_selection():
     return (configured["version"], configured["revision"]) if configured else None
 
 
-model_label = model_name(cmd_args.version) if IS_EXTERNAL else cmd_args.version
+model_label = model_name(cmd_args.version)
 with open(os.path.join(current_dir, "studio", "ui", "studio-ui.js"), encoding="utf-8") as script_file:
     audio_accept = ",".join(("audio/*", *studio_voice.AUDIO_EXTENSIONS))
     studio_ui_script = script_file.read().replace("__STUDIO_AUDIO_ACCEPT__", audio_accept)
 with gr.Blocks(
-    title="IndexTTS Studio · 本地声音工作室",
+    title=APP_TITLE,
     # Avoid Gradio analytics (and its theme comparison bug with string fonts)
     # when the app is started directly instead of through the launcher.
     analytics_enabled=False,
@@ -1471,7 +1695,7 @@ with gr.Blocks(
         <div class="studio-brand">
           <span class="studio-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           <div>
-            <h1>IndexTTS Studio <small>{model_label}</small></h1>
+            <h1>{APP_NAME} {__version__} <small>{html.escape(model_label)}</small></h1>
           </div>
         </div>
         <nav aria-label="文档与设置">
@@ -1497,7 +1721,7 @@ with gr.Blocks(
           <h2 id="studio-manual-title">技术手册</h2>
           <form method="dialog"><button type="submit" autofocus>关闭</button></form>
         </div>
-        <iframe src="/help/technical-manual" title="IndexTTS Studio 技术手册" loading="lazy"></iframe>
+        <iframe src="/help/technical-manual" title="{APP_NAME} 技术手册" loading="lazy"></iframe>
       </dialog>
     """, elem_id="studio-header", container=False)
 
@@ -1599,6 +1823,7 @@ with gr.Blocks(
                         generation_status = gr.Markdown("等待生成", elem_id="studio-generation-status")
                         result_path = gr.State("")
                         result_language = gr.State(None)
+                        result_transcript = gr.State("")
                         with gr.Column(visible=False, elem_id="studio-result-details") as result_details:
                             output_audio = gr.Audio(
                                 label=i18n("生成结果"), show_label=False, interactive=False,
@@ -1629,7 +1854,7 @@ with gr.Blocks(
                         ) as subtitle_details:
                             srt_status = gr.Textbox(
                                 label="字幕文件", lines=1, interactive=False,
-                                info="字幕由本机 Whisper 识别，文字可能与台词有出入。",
+                                info="字幕沿用生成时的台词，本机 Whisper 用于估计时间。",
                             )
                             srt_text = gr.Textbox(
                                 label="SRT 内容", lines=4, interactive=False, show_copy_button=True,
@@ -1644,6 +1869,11 @@ with gr.Blocks(
                     elem_id="studio-history",
                 ) as generation_history:
                     history_note = gr.Markdown(history_message(_initial_history))
+                    with gr.Row():
+                        history_query = gr.Textbox(label="查找台词或编号", max_lines=1)
+                        history_project_filter = gr.Textbox(label="按项目筛选", max_lines=1)
+                        history_role_filter = gr.Textbox(label="按角色筛选", max_lines=1)
+                        history_favorites = gr.Checkbox(label="只看定稿", value=False)
                     history_picker = gr.Dropdown(
                         label="生成历史", choices=_initial_history, value=[],
                         multiselect=True, max_choices=AB_MAX_SLOTS,
@@ -1654,6 +1884,11 @@ with gr.Blocks(
                         ab_load_btn = gr.Button("对比试听", size="sm", interactive=False)
                         history_refresh_btn = gr.Button("刷新历史", size="sm")
                     history_details = gr.Markdown("")
+                    with gr.Row(visible=False) as history_archive_controls:
+                        history_project_edit = gr.Textbox(label="这条记录的项目", max_lines=1)
+                        history_project_save = gr.Button("保存项目", size="sm", scale=0)
+                        history_favorite_btn = gr.Button("收藏为定稿", size="sm", scale=0)
+                        history_pin_batch_btn = gr.Button("设为批次交付定稿", size="sm", scale=0, visible=False)
                     ab_note = gr.Markdown("")
                     ab_slot_audios = []
                     for _ab_row_start in range(0, AB_MAX_SLOTS, 2):
@@ -1877,6 +2112,8 @@ with gr.Blocks(
                         "生成待处理", variant="primary", interactive=False, size="sm", scale=0, min_width=110,
                         elem_id="studio-batch-generate",
                     )
+                    batch_pause_btn = gr.Button("本条结束后暂停", size="sm", visible=False, scale=0)
+                    batch_resume_btn = gr.Button("继续上次", size="sm", visible=False, scale=0)
                 with gr.Row(elem_id="studio-batch-open"):
                     batch_picker = gr.Dropdown(
                         label="已保存的批次", choices=studio_batch.choices(STUDIO_DATA_DIR), value=None,
@@ -1889,10 +2126,10 @@ with gr.Blocks(
                     with gr.Row(elem_id="studio-batch-layout", equal_height=False):
                         with gr.Column(elem_id="studio-batch-list", min_width=0):
                             batch_table = gr.Dataframe(
-                                headers=["序号", "台词", "状态", "输出文件"],
-                                datatype=["str", "str", "html", "str"], interactive=False,
+                                headers=["编号", "角色", "台词", "状态", "输出文件"],
+                                datatype=["str", "str", "str", "html", "str"], interactive=False,
                                 wrap=True, max_height=400, show_label=False, label="批次明细",
-                                column_widths=["9%", "43%", "19%", "29%"],
+                                column_widths=["10%", "15%", "35%", "16%", "24%"],
                                 elem_id="studio-batch-table",
                             )
                             batch_row_picker = gr.Dropdown(
@@ -1903,6 +2140,36 @@ with gr.Blocks(
                                 batch_retry_btn = gr.Button("重试失败与中断", size="sm")
                                 batch_rerun_btn = gr.Button("重跑所选", size="sm")
                             batch_new_seed = gr.Checkbox(label="重跑时使用新随机种子", value=False)
+                            with gr.Accordion("更新多角色脚本", open=False, visible=False) as batch_update_panel:
+                                batch_revision_csv = gr.File(label="新版 CSV", file_types=[".csv"], type="filepath")
+                                gr.Markdown("按编号更新原批次。请上传完整脚本，未列出的台词会移出交付列表。")
+                                batch_update_btn = gr.Button("按编号更新批次", size="sm")
+                            with gr.Accordion("项目读法词表", open=False):
+                                batch_glossary = gr.TextArea(label="每行一个「原词 = 读法」", lines=4, placeholder="OpenAI = 欧喷 A I")
+                                batch_glossary_save = gr.Button("保存词表", size="sm")
+                            with gr.Accordion("批次审听", open=False):
+                                with gr.Row():
+                                    batch_review_prepare = gr.Button("检查并准备连续审听", size="sm")
+                                    batch_retake_btn = gr.Button("重跑待补录", size="sm", interactive=False)
+                                batch_review_audio = gr.Audio(label="顺序审听", interactive=False, visible=False)
+                                batch_review_filter = gr.Dropdown(label="筛选", choices=[
+                                    ("全部", "all"), ("待审听", "pending"), ("已通过", "approved"),
+                                    ("待补录", "retake"), ("有异常", "flagged"),
+                                ], value="all")
+                                batch_review_entries = gr.State([])
+                                batch_review_table = gr.Dataframe(
+                                    headers=["编号", "播放位置", "音频时长", "审听状态", "音频检查", "备注"],
+                                    datatype=["str"] * 6, interactive=False, max_height=310, wrap=True,
+                                )
+                                batch_review_info = gr.Markdown("")
+                            with gr.Accordion("时间轴导出", open=False, visible=False) as batch_timeline_panel:
+                                batch_timeline_btn = gr.Button("生成时间轴 WAV", size="sm")
+                                batch_timeline_wav = gr.DownloadButton("下载整轨 WAV", visible=False, size="sm")
+                                batch_timeline_srt = gr.DownloadButton("下载时间轴 SRT", visible=False, size="sm")
+                            with gr.Accordion("批次交付", open=False):
+                                batch_export_subtitles = gr.Checkbox(label="为缺少字幕的音频补生成字幕", value=True)
+                                batch_export_btn = gr.Button("生成交付 ZIP", size="sm")
+                                batch_export_download = gr.DownloadButton("下载交付 ZIP", visible=False, size="sm")
                             with gr.Accordion("批次输出设置", open=False):
                                 batch_output_dir = gr.Textbox(
                                     label="批次输出文件夹", interactive=False, max_lines=1, show_copy_button=True,
@@ -1916,13 +2183,30 @@ with gr.Blocks(
                             batch_line_empty = gr.Markdown("选择一条台词，即可编辑、试听或重跑。")
                             with gr.Column(visible=False, elem_id="studio-batch-line") as batch_line:
                                 batch_line_text = gr.TextArea(label="所选台词", lines=3)
+                                batch_spoken_text = gr.Textbox(label="应用词表后的朗读文本", interactive=False, visible=False)
+                                with gr.Accordion("单句参数", open=False):
+                                    batch_duration = gr.Number(label="时长系数（留空沿用角色设置）", minimum=0.5, maximum=2.0)
+                                    batch_emotion = gr.Dropdown(label="情感", choices=_LINE_EMOTION_CHOICES, value="inherit")
+                                    batch_strength = gr.Slider(0, 1, step=0.05, value=0.65, label="情感强度")
+                                    batch_pause_ms = gr.Number(label="句尾停顿（毫秒）", minimum=0, maximum=10000, precision=0)
+                                    batch_opts_save = gr.Button("保存单句参数", size="sm")
+                                with gr.Accordion("审听记录", open=False):
+                                    batch_review_state = gr.Dropdown(label="状态", choices=[
+                                        (title, key) for key, title in studio_script.REVIEW_STATES.items()
+                                    ], value="pending")
+                                    batch_review_note = gr.TextArea(label="审听备注", lines=2)
+                                    batch_review_save = gr.Button("保存审听记录", size="sm")
                                 batch_line_note = gr.Textbox(label="结果说明", interactive=False, visible=False)
+                                with gr.Row():
+                                    batch_take_picker = gr.Dropdown(label="音频版本", choices=[], visible=False)
+                                    batch_take_pin_btn = gr.Button("设为交付定稿", visible=False, size="sm", scale=0)
                                 with gr.Column(visible=False) as batch_result:
                                     batch_audio = gr.Audio(
                                         label="所选台词试听", interactive=False, show_download_button=False,
                                     )
                                     with gr.Row(elem_id="studio-batch-result-actions"):
                                         batch_download = gr.DownloadButton("下载音频", size="sm", min_width=80)
+                                        batch_srt_btn = gr.Button("生成字幕 SRT", size="sm", min_width=94)
                                         batch_folder = gr.Button(
                                             "打开文件夹", size="sm", min_width=86, visible=hasattr(os, "startfile"),
                                         )
@@ -1945,7 +2229,11 @@ with gr.Blocks(
     ) as batch_create_modal:
         with gr.Column(elem_classes=["preset-modal-content"]):
             gr.Markdown("### 新建批次")
-            gr.Markdown("新建时会保存「生成语音」页的参考音色、参数和输出设置。")
+            batch_project = gr.Textbox(label="项目名称", max_lines=1, placeholder="例如 第 3 集")
+            batch_csv = gr.File(
+                label="多角色 CSV 或时间轴 SRT", file_types=[".csv", ".srt"], type="filepath",
+            )
+            gr.Markdown("CSV 填 `编号,角色,台词`，可加 `语言`。SRT 沿用生成页的音色和语言，保留每句起止时间。")
             batch_text = gr.TextArea(
                 label="每行一条台词", lines=6, placeholder="第一句台词\n第二句台词",
             )
@@ -2946,7 +3234,7 @@ with gr.Blocks(
         )
     _generation_outputs = [
         output_audio, output_path_display, download_result, result_details, generation_status,
-        result_path, result_language, subtitle_details, srt_status, srt_text, gen_button,
+        result_path, result_language, result_transcript, subtitle_details, srt_status, srt_text, gen_button,
     ]
     gen_event = gen_button.click(
         generate_current_result, inputs=[*_shared_generation_inputs, load_preset_dropdown], outputs=_generation_outputs,
@@ -2981,15 +3269,23 @@ with gr.Blocks(
         document.getElementById('studio-result-card')?.scrollIntoView({block: 'center', behavior: 'smooth'});
     }""", api_name=False)
 
+    history_filter_inputs = [history_query, history_project_filter, history_role_filter, history_favorites]
+    history_refresh_inputs = [history_picker, *history_filter_inputs]
+
     batch_detail_outputs = [
         batch_line_heading, batch_line_empty, batch_line, batch_line_text,
         batch_line_save, batch_line_run, batch_line_note, batch_result,
-        batch_audio, batch_download, batch_output, batch_result_path,
+        batch_audio, batch_download, batch_output, batch_result_path, batch_take_picker, batch_take_pin_btn,
+        batch_spoken_text, batch_duration, batch_emotion, batch_strength, batch_pause_ms, batch_opts_save,
+        batch_review_state, batch_review_note, batch_review_save,
     ]
     batch_view_outputs = [
         batch_work, batch_table, batch_row_picker, batch_summary, batch_progress,
-        batch_output_dir, batch_choose_dir_btn, batch_run_btn, batch_retry_btn, batch_rerun_btn,
-        batch_create_btn, batch_picker, batch_open_btn, batch_new_btn, active_batch_id,
+        batch_output_dir, batch_choose_dir_btn, batch_run_btn, batch_retry_btn, batch_rerun_btn, batch_pause_btn,
+        batch_resume_btn, batch_create_btn, batch_picker, batch_open_btn, batch_new_btn, active_batch_id,
+        batch_update_panel, batch_update_btn, batch_export_btn, batch_export_download,
+        batch_glossary, batch_glossary_save, batch_timeline_panel, batch_timeline_wav, batch_timeline_srt,
+        batch_review_audio, batch_review_entries, batch_review_table, batch_review_info, batch_retake_btn,
         *batch_detail_outputs,
     ]
 
@@ -2999,10 +3295,168 @@ with gr.Blocks(
         except (OSError, ValueError) as exc:
             raise gr.Error(str(exc)) from exc
 
-    def create_batch(text, *values):
+    def create_batch(text, csv_path, project, *values):
         *generation_values, voice_preset = values
-        batch = new_batch(text, generation_values, voice_preset=voice_preset)
-        return gr.update(visible=False), "", *batch_view(batch, batches=studio_batch.choices(STUDIO_DATA_DIR))
+        batch = new_batch(text, generation_values, voice_preset=voice_preset, csv_path=csv_path, project=project)
+        return gr.update(visible=False), "", None, "", *batch_view(batch, batches=studio_batch.choices(STUDIO_DATA_DIR))
+
+    def update_batch_script(batch_id, csv_path, *generation_values):
+        if not csv_path:
+            raise gr.Error("请先上传新版 CSV。")
+        try:
+            batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+            if "roles" not in batch:
+                raise ValueError("请打开一个多角色批次。")
+            studio_generation.check_model(
+                batch["settings"], current_model_version(), revision=model_choice.history_revision,
+            )
+            script = studio_batch.read_script(csv_path)
+            roles = {}
+            available_presets = set(list_presets())
+            for item in script:
+                validate_script_language(item)
+                role = item["role"]
+                if role not in batch["roles"] and role not in roles:
+                    snapshot, mode, seed, _ = batch_role_settings(
+                        role, generation_values, available_presets, baseline=batch,
+                    )
+                    roles[role] = {"settings": snapshot, "mode": mode, "seed": seed}
+            counts = studio_batch.update_script(STUDIO_DATA_DIR, batch, script, roles)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise gr.Error("无法更新脚本：" + str(exc)) from exc
+        message = f"新增 {counts['added']} 条，修改 {counts['changed']} 条，移出 {counts['removed']} 条。"
+        return None, *batch_view(batch, message=message, batches=studio_batch.choices(STUDIO_DATA_DIR))
+
+    def export_batch_delivery(batch_id, add_missing):
+        try:
+            batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+
+            def generate_subtitle(path, language, transcript):
+                return studio_subtitles.generate_srt(path, language=language, transcript=transcript)
+
+            path = studio_batch.export_delivery(
+                STUDIO_DATA_DIR, batch, add_subtitles=generate_subtitle if add_missing else None,
+            )
+            download = batch_export_download.move_resource_to_block_cache(path)
+            if download and Path(download) != path:
+                path.unlink()
+                path.parent.rmdir()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise gr.Error("无法生成交付包：" + str(exc)) from exc
+        return gr.update(value=download, visible=True), "交付包已生成。"
+
+    def save_batch_glossary(batch_id, text):
+        try:
+            batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+            studio_script.save_glossary(STUDIO_DATA_DIR, batch, text)
+            affected = studio_batch.refresh_pronunciation(STUDIO_DATA_DIR, batch)
+            studio_batch.save(STUDIO_DATA_DIR, batch)
+        except (OSError, ValueError) as exc:
+            raise gr.Error("无法保存词表：" + str(exc)) from exc
+        return batch_view(batch, message=f"词表已保存。本批次有 {affected} 条读法更新。")
+
+    def save_batch_line_options(batch_id, selection, duration, emotion, strength, pause_ms):
+        batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+        rows = studio_batch.selected_rows(batch, selection)
+        if len(rows) != 1:
+            raise gr.Error("请选择一条台词。")
+        try:
+            studio_generation.check_model(
+                batch["settings"], current_model_version(), revision=model_choice.history_revision,
+            )
+            options = studio_script.line_options(duration, emotion, strength, pause_ms)
+            if ("duration_factor" in options and not HAS_DURATION_CONTROL
+                    or "emotion" in options and IS_EXTERNAL):
+                raise ValueError("当前模型不支持所选的时长或情感设置。")
+            studio_batch.set_line_options(rows[0], options)
+            studio_batch.save(STUDIO_DATA_DIR, batch)
+        except (OSError, ValueError) as exc:
+            raise gr.Error(str(exc)) from exc
+        return batch_view(batch, selection, message="单句参数已保存。改动后的台词可单独重跑。")
+
+    def review_table_values(batch, entries, view):
+        checks = {item["id"]: item for item in (entries or [])}
+        table = []
+        for row in batch["rows"]:
+            review = row.get("review", {})
+            state = review.get("state", "pending")
+            audio = checks.get(row["id"], {})
+            flags = audio.get("flags", [])
+            if view != "all" and (not flags if view == "flagged" else state != view):
+                continue
+            start = studio_subtitles.srt_timestamp(audio["start"]) if audio else "—"
+            duration = f"{audio['duration']:.2f} 秒" if audio else "—"
+            table.append([row["id"], start, duration, studio_script.REVIEW_STATES[state],
+                          "、".join(flags) if flags else "—", review.get("note", "")])
+        return table
+
+    def filter_batch_reviews(batch_id, entries, view):
+        return review_table_values(studio_batch.load(STUDIO_DATA_DIR, batch_id), entries, view)
+
+    def prepare_batch_review(batch_id, view):
+        try:
+            batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+            path, entries = studio_script.build_track(STUDIO_DATA_DIR, batch)
+            audio = cache_batch_file(batch_review_audio, path)
+            path.parent.rmdir()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise gr.Error("无法准备审听：" + str(exc)) from exc
+        return (gr.update(value=audio, visible=True), entries, review_table_values(batch, entries, view),
+                f"已准备 {len(entries)} 条。点击审听表中的台词，可从右侧记录结论。")
+
+    def save_batch_review(batch_id, selection, state, note, entries, view):
+        batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+        rows = studio_batch.selected_rows(batch, selection)
+        if len(rows) != 1:
+            raise gr.Error("请选择一条台词。")
+        try:
+            studio_batch.review_row(rows[0], state, note)
+            studio_batch.save(STUDIO_DATA_DIR, batch)
+        except (OSError, ValueError) as exc:
+            raise gr.Error(str(exc)) from exc
+        retakes = any(row.get("review", {}).get("state") == "retake" for row in batch["rows"])
+        table = batch_view(batch, selection)[1]
+        return table, review_table_values(batch, entries, view), gr.update(interactive=retakes), "审听记录已保存。"
+
+    def cache_batch_file(component, path):
+        cached = component.move_resource_to_block_cache(path)
+        if cached and Path(cached) != path:
+            path.unlink()
+        return cached
+
+    def export_batch_timeline(batch_id):
+        try:
+            batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+            wav, entries = studio_script.build_track(STUDIO_DATA_DIR, batch, timed=True)
+            srt = wav.with_suffix(".srt")
+            srt.write_text(studio_script.timeline_srt(batch), encoding="utf-8")
+            audio_path = cache_batch_file(batch_timeline_wav, wav)
+            srt_path = cache_batch_file(batch_timeline_srt, srt)
+            wav.parent.rmdir()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise gr.Error("无法导出时间轴：" + str(exc)) from exc
+        overruns = [entry["id"] for entry in entries if any(flag.startswith("超时") for flag in entry["flags"])]
+        message = "已按原 SRT 起点放置每句音频。"
+        if overruns:
+            message += f" {len(overruns)} 条超时，已保留完整音频。请核对编号 " + "、".join(overruns[:12]) + "。"
+        return gr.update(value=audio_path, visible=True), gr.update(value=srt_path, visible=True), message
+
+    def preview_batch_take(batch_id, selection, take_path):
+        batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+        updates = list(batch_row_view(batch, selection, take_path=take_path))
+        updates[3] = gr.update()
+        return updates
+
+    def pin_batch_take(batch_id, selection, take_path):
+        batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+        rows = studio_batch.selected_rows(batch, selection)
+        if len(rows) != 1 or not take_path:
+            raise gr.Error("请选择一个音频版本。")
+        try:
+            studio_batch.choose_take(STUDIO_DATA_DIR, batch, rows[0], take_path)
+        except (OSError, ValueError) as exc:
+            raise gr.Error(str(exc)) from exc
+        return batch_view(batch, selection, message="已设为交付定稿。")
 
     def select_batch_rows(batch_id, selection):
         batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
@@ -3017,7 +3471,8 @@ with gr.Blocks(
     def change_batch_output_dir(batch_id):
         batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
         try:
-            folder = studio_folder_picker.pick_folder(str(studio_batch.output_folder(STUDIO_DATA_DIR, batch)))
+            current = studio_batch.output_folder(STUDIO_DATA_DIR, batch)
+            folder = studio_folder_picker.pick_folder(str(current.parent if "roles" in batch else current))
             if not folder:
                 return gr.update(), gr.update()
             batch["output_dir"] = str(studio_out.resolve_output_dir(STUDIO_DATA_DIR, folder))
@@ -3025,7 +3480,7 @@ with gr.Blocks(
             studio_batch.save(STUDIO_DATA_DIR, batch)
         except (OSError, ValueError) as exc:
             raise gr.Error("无法更改批次文件夹：" + str(exc)) from exc
-        return batch["output_dir"], "此后的生成将保存到新文件夹。"
+        return str(studio_batch.output_folder(STUDIO_DATA_DIR, batch)), "此后的生成将保存到新文件夹。"
 
     def edit_batch_row(batch_id, selection, text):
         batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
@@ -3034,6 +3489,7 @@ with gr.Blocks(
             raise gr.Error("请选择一条台词来编辑。")
         try:
             studio_batch.edit(rows[0], str(text or "").strip())
+            studio_batch.refresh_pronunciation(STUDIO_DATA_DIR, batch)
             studio_batch.save(STUDIO_DATA_DIR, batch)
         except (OSError, ValueError) as exc:
             raise gr.Error(str(exc)) from exc
@@ -3044,14 +3500,38 @@ with gr.Blocks(
         selected_rows = studio_batch.selected_rows(batch, selection)
         if len(selected_rows) == 1 and str(editor_text or "").strip() != selected_rows[0]["text"]:
             raise gr.Error("请先保存选中台词的修改。")
-        rows = studio_batch.rows_to_run(batch, selection, action)
+        if action == "resume":
+            previous = batch.get("run") or {}
+            rows = studio_batch.selected_rows(batch, previous.get("remaining"))
+            replace_seed = previous.get("new_seed", False)
+        else:
+            batch.pop("run", None)
+            rows = studio_batch.rows_to_run(batch, selection, action)
+            replace_seed = new_seed and action == "selected"
         if not rows:
             raise gr.Error("没有符合条件的台词。")
-        replace_seed = new_seed and action == "selected"
-        for running in run_batch_rows(batch, rows, replace_seed, progress):
-            yield batch_view(batch, selection, busy=True, running_row=running, message="正在处理本批次…")
-        failed = sum(row["status"] == "failed" for row in rows)
-        yield batch_view(batch, selection, message=f"本次完成 {len(rows) - failed} 条，失败 {failed} 条。")
+        pause = threading.Event()
+        _batch_pause[batch_id] = pause
+        attempted = set()
+        try:
+            for running in run_batch_rows(
+                batch, rows, replace_seed, progress, should_pause=pause.is_set, remember_run=True,
+            ):
+                attempted.add(running)
+                yield batch_view(batch, selection, busy=True, running_row=running, message="正在处理本批次…")
+        finally:
+            _batch_pause.pop(batch_id, None)
+        failed = sum(row["status"] == "failed" for row in rows if row["id"] in attempted)
+        status = f"本次完成 {len(attempted) - failed} 条，失败 {failed} 条。"
+        if len(attempted) < len(rows):
+            status = "批次已暂停。" + status
+        yield batch_view(batch, selection, message=status)
+
+    def pause_batch(batch_id):
+        pause = _batch_pause.get(batch_id)
+        if pause is not None:
+            pause.set()
+            gr.Info("当前台词保存后暂停。")
 
     _batch_queue = {"concurrency_id": "studio-batch", "api_name": False}
     demo.load(
@@ -3069,9 +3549,57 @@ with gr.Blocks(
         lambda: gr.update(visible=False), outputs=[batch_create_modal], queue=False, api_name=False,
     )
     batch_create_btn.click(
-        create_batch, inputs=[batch_text, *_shared_generation_inputs, load_preset_dropdown],
-        outputs=[batch_create_modal, batch_text, *batch_view_outputs],
+        create_batch, inputs=[batch_text, batch_csv, batch_project, *_shared_generation_inputs, load_preset_dropdown],
+        outputs=[batch_create_modal, batch_text, batch_csv, batch_project, *batch_view_outputs],
         show_progress_on=[batch_create_btn], **_batch_queue,
+    )
+    batch_update_btn.click(
+        update_batch_script, inputs=[active_batch_id, batch_revision_csv, *_shared_generation_inputs],
+        outputs=[batch_revision_csv, *batch_view_outputs], show_progress_on=[batch_update_btn], **_batch_queue,
+    )
+    batch_export_btn.click(
+        export_batch_delivery, inputs=[active_batch_id, batch_export_subtitles],
+        outputs=[batch_export_download, batch_progress], show_progress_on=[batch_export_btn], **_batch_queue,
+    )
+    batch_take_picker.input(
+        preview_batch_take, inputs=[active_batch_id, batch_row_picker, batch_take_picker],
+        outputs=batch_detail_outputs, show_progress="hidden", **_batch_queue,
+    )
+    batch_take_pin_btn.click(
+        pin_batch_take, inputs=[active_batch_id, batch_row_picker, batch_take_picker],
+        outputs=batch_view_outputs, show_progress="hidden", **_batch_queue,
+    )
+    batch_glossary_save.click(
+        save_batch_glossary, inputs=[active_batch_id, batch_glossary], outputs=batch_view_outputs, **_batch_queue,
+    )
+    batch_opts_save.click(
+        save_batch_line_options,
+        inputs=[active_batch_id, batch_row_picker, batch_duration, batch_emotion, batch_strength, batch_pause_ms],
+        outputs=batch_view_outputs, **_batch_queue,
+    )
+    batch_review_prepare.click(
+        prepare_batch_review, inputs=[active_batch_id, batch_review_filter],
+        outputs=[batch_review_audio, batch_review_entries, batch_review_table, batch_review_info],
+        show_progress_on=[batch_review_prepare], **_batch_queue,
+    )
+    batch_review_filter.change(
+        filter_batch_reviews, inputs=[active_batch_id, batch_review_entries, batch_review_filter],
+        outputs=[batch_review_table], **_batch_queue,
+    )
+    batch_review_table.select(
+        select_batch_table_row, inputs=[active_batch_id],
+        outputs=[batch_row_picker, batch_rerun_btn, *batch_detail_outputs], show_progress="hidden", **_batch_queue,
+    )
+    batch_review_save.click(
+        save_batch_review,
+        inputs=[active_batch_id, batch_row_picker, batch_review_state, batch_review_note,
+                batch_review_entries, batch_review_filter],
+        outputs=[batch_table, batch_review_table, batch_retake_btn, batch_review_info], **_batch_queue,
+    )
+    batch_timeline_btn.click(
+        export_batch_timeline, inputs=[active_batch_id],
+        outputs=[batch_timeline_wav, batch_timeline_srt, batch_progress],
+        show_progress_on=[batch_timeline_btn], **_batch_queue,
     )
     batch_row_picker.input(
         select_batch_rows, inputs=[active_batch_id, batch_row_picker],
@@ -3091,7 +3619,8 @@ with gr.Blocks(
     )
     for button, action in (
         (batch_run_btn, "pending"), (batch_retry_btn, "failed"),
-        (batch_rerun_btn, "selected"), (batch_line_run, "selected"),
+        (batch_rerun_btn, "selected"), (batch_line_run, "selected"), (batch_resume_btn, "resume"),
+        (batch_retake_btn, "retake"),
     ):
         batch_event = button.click(
             partial(run_batch, action=action),
@@ -3099,18 +3628,40 @@ with gr.Blocks(
             outputs=batch_view_outputs, show_progress_on=[batch_progress], **_batch_queue,
         )
         batch_event.success(
-            refresh_history, inputs=[history_picker], outputs=[history_picker, history_note], api_name=False,
+            refresh_history, inputs=history_refresh_inputs, outputs=[history_picker, history_note], api_name=False,
         )
+    batch_pause_btn.click(pause_batch, inputs=[active_batch_id], queue=False, api_name=False)
     batch_folder.click(open_result_folder, inputs=[batch_result_path], queue=False, api_name=False)
+
+    def batch_result_subtitle(batch_id, selection, take_path):
+        batch = studio_batch.load(STUDIO_DATA_DIR, batch_id)
+        rows = studio_batch.selected_rows(batch, selection)
+        if len(rows) != 1:
+            raise gr.Error("请选择一条已有音频的台词。")
+        row = rows[0]
+        available = studio_batch.takes_for(batch, row, data_dir=STUDIO_DATA_DIR)
+        take = next((item for item in available if item["path"] == take_path), row.get("result"))
+        if take is None:
+            raise gr.Error("请先选择要生成字幕的版本。")
+        snapshot, _ = studio_batch.row_settings(batch, row)
+        status, _ = make_subtitle(
+            take["path"], take.get("lang", snapshot["inference"].get("lang")), take.get("text"),
+        )
+        return gr.update(value=status.get("value"), visible=True)
+
+    batch_srt_btn.click(
+        batch_result_subtitle, inputs=[active_batch_id, batch_row_picker, batch_take_picker], outputs=[batch_line_note],
+        show_progress_on=[batch_srt_btn], **_batch_queue,
+    )
 
     open_folder_btn.click(open_result_folder, inputs=[result_path], queue=False, api_name=False)
 
-    def generate_result_subtitle(path, language):
-        status, text = make_subtitle(path, language)
+    def generate_result_subtitle(path, language, transcript):
+        status, text = make_subtitle(path, language, transcript)
         return gr.update(visible=True, open=True), status, text
 
     srt_btn.click(
-        generate_result_subtitle, inputs=[result_path, result_language],
+        generate_result_subtitle, inputs=[result_path, result_language, result_transcript],
         outputs=[subtitle_details, srt_status, srt_text],
         show_progress_on=[srt_btn], concurrency_id="studio-current-result", api_name=False,
     )
@@ -3123,18 +3674,68 @@ with gr.Blocks(
         if item:
             if can_replay:
                 model = item["settings"].get("model")
-                summary = f"{model_name(model)} · seed {item['seed']} · {item['output_format'].upper()}"
+                summary = f"{model_name(model)} · seed {item['seed']} · {str(item.get('output_format') or '').upper()}"
             else:
                 summary = "这条历史只保存了基本信息，可复用台词。"
         return (
             gr.update(interactive=count == 1), gr.update(interactive=can_replay),
-            gr.update(interactive=count >= 2), summary,
+            gr.update(interactive=count >= 2), summary, gr.update(visible=bool(item)),
+            (item.get("project") or "") if item else "",
+            gr.update(value="取消定稿收藏" if item and item.get("favorite") else "收藏为定稿"),
+            gr.update(visible=bool(item and item.get("batch_id") and item.get("row_id"))),
         )
 
+    history_selection_outputs = [
+        history_reuse_btn, history_replay_btn, ab_load_btn, history_details,
+        history_archive_controls, history_project_edit, history_favorite_btn, history_pin_batch_btn,
+    ]
     history_picker.change(
-        history_selection_actions, inputs=[history_picker],
-        outputs=[history_reuse_btn, history_replay_btn, ab_load_btn, history_details],
+        history_selection_actions, inputs=[history_picker], outputs=history_selection_outputs,
         queue=False, api_name=False,
+    )
+
+    def update_history_archive(selected, project_name, query, project, role, favorites, *, toggle=False):
+        item = selected_history(selected)
+        if item is None:
+            raise gr.Error("请选择一条生成记录。")
+        try:
+            studio_history.annotate(
+                STUDIO_DATA_DIR, item["id"], project=None if toggle else project_name,
+                favorite=not item.get("favorite") if toggle else None,
+            )
+        except (ValueError, OSError) as exc:
+            raise gr.Error(str(exc)) from exc
+        picker, message = refresh_history(selected, query, project, role, favorites)
+        return picker, message, *history_selection_actions(picker["value"])
+
+    for button, toggle in ((history_project_save, False), (history_favorite_btn, True)):
+        button.click(
+            partial(update_history_archive, toggle=toggle),
+            inputs=[history_picker, history_project_edit, *history_filter_inputs],
+            outputs=[history_picker, history_note, *history_selection_outputs],
+            queue=False, api_name=False,
+        )
+    gr.on(
+        triggers=[control.change for control in history_filter_inputs], fn=refresh_history,
+        inputs=history_refresh_inputs, outputs=[history_picker, history_note], queue=False, api_name=False,
+    )
+    def pin_history_take(selected):
+        item = selected_history(selected)
+        if not item or not item.get("batch_id") or not item.get("row_id"):
+            raise gr.Error("请选择一条批次生成历史。")
+        try:
+            batch = studio_batch.load(STUDIO_DATA_DIR, item["batch_id"])
+            rows = studio_batch.selected_rows(batch, [item["row_id"]])
+            if not rows:
+                raise ValueError("这条台词已移出当前脚本。")
+            studio_batch.choose_take(STUDIO_DATA_DIR, batch, rows[0], item["output"])
+        except (OSError, ValueError) as exc:
+            raise gr.Error(str(exc)) from exc
+        return "已设为批次交付定稿。重新打开批次即可看到当前版本。"
+
+    history_pin_batch_btn.click(
+        pin_history_take, inputs=[history_picker], outputs=[history_note],
+        show_progress_on=[history_pin_batch_btn], **_batch_queue,
     )
     ab_load_btn.click(load_ab_many, inputs=[history_picker], outputs=[ab_note] + ab_slot_audios)
     history_reuse_btn.click(
@@ -3143,10 +3744,10 @@ with gr.Blocks(
     )
     for event in (gen_event, replay_event):
         event.success(
-            refresh_history, inputs=[history_picker], outputs=[history_picker, history_note], api_name=False,
+            refresh_history, inputs=history_refresh_inputs, outputs=[history_picker, history_note], api_name=False,
         )
     history_refresh_btn.click(
-        refresh_history, inputs=[history_picker], outputs=[history_picker, history_note], api_name=False,
+        refresh_history, inputs=history_refresh_inputs, outputs=[history_picker, history_note], api_name=False,
     )
 
 

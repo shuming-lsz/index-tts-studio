@@ -43,7 +43,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from .jobs import JobCancelled, JobNotFound, JobQueue, JobQueueFull
 
-LANG_CODES = ("ZH", "EN", "JA", "AR", "ES")
 EMO_NAMES = ("happy", "angry", "sad", "afraid", "disgusted", "melancholic", "surprised", "calm")
 EMO_LABELS = ("喜", "怒", "哀", "惧", "厌恶", "低落", "惊喜", "平静")
 
@@ -549,7 +548,7 @@ API_PAGE_THEME = """<script>
 
 API_DOCS_HTML = r'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IndexTTS 2.5 API</title>
+<title>API 文档 · 声笺</title>
 ''' + API_PAGE_THEME + r'''<style>
 *{box-sizing:border-box}
 body{margin:0;padding:44px 24px 70px;background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;line-height:1.75}
@@ -565,9 +564,9 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:4px 11px;margin-right:6px;font-size:12px;color:var(--muted)}
 .warn{border-left:3px solid var(--warn-line);padding:8px 14px;color:var(--warn);background:var(--warn-fill);border-radius:0 10px 10px 0}
 </style></head><body><main>
-<div style="display:flex;flex-wrap:wrap;gap:18px;font-size:13px;margin-bottom:20px"><a href="/">← 返回声音工作室</a><a href="/api/v1/admin">API 管理台 →</a></div>
-<div class="eyebrow">INDEX TTS STUDIO · LOCAL REST API</div>
-<h1>语音克隆 API</h1>
+<div style="display:flex;flex-wrap:wrap;gap:18px;font-size:13px;margin-bottom:20px"><a href="/">← 返回声笺</a><a href="/api/v1/admin">API 管理台 →</a></div>
+<div class="eyebrow">声笺 · 本地 REST API</div>
+<h1>声笺 API 文档</h1>
 <p><span class="pill">127.0.0.1:7860</span><span class="pill">IndexTTS 2.5</span><span class="pill">WAV ± 22 kHz</span></p>
 <p>这个接口直接复用当前窗口程序里已加载的 IndexTTS 模型，不需要再开第二个服务。它和 WebUI 共用同一把生成锁，同一时间只会执行一个推理请求。</p>
 
@@ -598,7 +597,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 <p class="note">音色提示：高权重情感向量可能推高或压低音高、降低音色相似度；强情感参考或高 emo_alpha 也可能让音色偏离。建议先从 0.65 或中等强度开始试听；跨性别/跨音域时尽量选用同性别或音域相近的情感参考音频，因为即使 0.65 也可能拉偏音高。</p>
 
 <h3>curl 示例（PowerShell，一行执行）</h3>
-<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=你好，这是一段通过 API 生成的语音。" -F "prompt_audio=@D:\AI工具\index-tts\examples\voice_03.wav" -F "lang=ZH" -F "emotion_mode=same" -o output.wav</pre>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=你好，这是一段通过 API 生成的语音。" -F "prompt_audio=@D:\AI工具\声笺\examples\voice_03.wav" -F "lang=ZH" -F "emotion_mode=same" -o output.wav</pre>
 
 <h3>Python 示例</h3>
 <pre>import requests
@@ -606,14 +605,14 @@ table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{b
 r = requests.post(
     "http://127.0.0.1:7860/api/v1/tts",
     data={"text": "你好，这是一段通过 API 生成的语音。", "lang": "ZH"},
-    files={"prompt_audio": open(r"D:\AI工具\index-tts\examples\voice_03.wav", "rb")},
+    files={"prompt_audio": open(r"D:\AI工具\声笺\examples\voice_03.wav", "rb")},
     timeout=300,
 )
 r.raise_for_status()
 open("output.wav", "wb").write(r.content)</pre>
 
 <h3>情感向量示例</h3>
-<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=明天就是周末了！我们一起去公园吧！" -F "prompt_audio_path=D:\AI工具\index-tts\examples\voice_03.wav" -F "emotion_mode=vector" -F "emo_vector=[1,0,0,0,0,0,0,0]" -F "lang=ZH" -o happy.wav</pre>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=明天就是周末了！我们一起去公园吧！" -F "prompt_audio_path=D:\AI工具\声笺\examples\voice_03.wav" -F "emotion_mode=vector" -F "emo_vector=[1,0,0,0,0,0,0,0]" -F "lang=ZH" -o happy.wav</pre>
 
 <h2>API Key 管理</h2>
 <p>默认不需要 Key。打开 <a href="/api/v1/admin">API 管理台</a>，在「API Key 管理」里可以手动添加多个 Key（也可以留空自动生成），启用/停用、删除，或用开关控制「要求 API Key 鉴权」。Key 只在创建时显示一次，之后只保留哈希和掩码。添加第一个 Key 后自动开启鉴权；删除最后一个 Key 后自动回到开放模式。</p>
@@ -625,7 +624,7 @@ X-API-Key: &lt;你的 Key&gt;</pre>
 
 <h2>多个参考音频</h2>
 <p>同一表单字段 <code>prompt_audios</code> 可以重复传多个文件；系统会自动挑出推荐分最高的一条， 模型仍然只使用这一条。返回头里 <code>X-Indextts-Prompt-Count</code> 是候选数，<code>X-Indextts-Prompt-Score</code> 是所选素材的推荐分，<code>X-Indextts-Prompt</code> 是 URL 编码后的文件名。</p>
-<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=同一句话。" -F "prompt_audios=@D:\AI工具\index-tts\examples\voice_03.wav" -F "prompt_audios=@D:\AI工具\index-tts\examples\voice_04.wav" -o output.wav</pre>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/tts" -F "text=同一句话。" -F "prompt_audios=@D:\AI工具\声笺\examples\voice_03.wav" -F "prompt_audios=@D:\AI工具\声笺\examples\voice_04.wav" -o output.wav</pre>
 <p class="warn">只把同一个人的干净参考音频放在一起评分；如果混入不同人的声音，推荐分最高的那条可能不是你想要的人。想要可视化管理和试听，请在主界面的「音色档案 → 音色素材库」里操作（每个预设独立）。</p>
 
 <h2>接口行为</h2>
@@ -638,17 +637,17 @@ X-API-Key: &lt;你的 Key&gt;</pre>
 <li>一次只处理一个生成请求，其余会排队等待。</li>
 </ul>
 <h2>异步任务（长文本 / 批量推荐）</h2>
-<div class="card"><code>POST /api/v1/jobs</code><p>字段和 <code>/api/v1/tts</code> 一样，立即返回 202 + 任务 JSON（<code>id</code>、<code>status=queued</code>、<code>position</code>）。之后用 <code>GET /api/v1/jobs/{id}</code> 查进度（progress 0–1、stage、status），成功后 <code>GET /api/v1/jobs/{id}/audio</code> 取音频；<code>POST /api/v1/jobs/{id}/cancel</code> 可取消排队任务或尽力取消运行中任务；<code>GET /api/v1/jobs</code> 列出最近任务。</p></div>
-<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs" -F "text=你好，后台任务。" -F "prompt_audio_path=D:\AI工具\index-tts\examples\voice_03.wav" -F "lang=ZH"
+<div class="card"><code>POST /api/v1/jobs</code><p>提交字段与 <code>/api/v1/tts</code> 基本一致。可选 <code>project</code>、<code>row_id</code>、<code>role</code> 会写入历史。入队后返回 202 + 任务 JSON（<code>id</code>、<code>status=queued</code>、<code>position</code>）。之后用 <code>GET /api/v1/jobs/{id}</code> 查进度（progress 0–1、stage、status），成功后 <code>GET /api/v1/jobs/{id}/audio</code> 取音频；<code>POST /api/v1/jobs/{id}/cancel</code> 可取消排队任务或尽力取消运行中任务；<code>GET /api/v1/jobs</code> 列出最近任务。</p></div>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs" -F "text=你好，后台任务。" -F "prompt_audio_path=D:\AI工具\声笺\examples\voice_03.wav" -F "lang=ZH"
 curl.exe "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx"
 curl.exe -o job.wav "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/audio"
 curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/cancel"</pre>
-<p>任务状态：queued → running → succeeded / failed / canceled。队列最多同时保留 8 个排队+运行任务（可调），满了返回 429。已结束的任务（最近 60 条）持久化在 data/jobs-state.json，重启后仍可查询并取回音频；重启前仍在排队/运行的任务不会自动恢复，已生成的文件仍在 data/outputs。也可以用命令行批量：<code>.venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav</code>。</p>
+<p>任务状态：queued → running → succeeded / failed / canceled。队列最多同时保留 8 个排队+运行任务（可调），满了返回 429。已结束的任务（最近 60 条）持久化在 data/jobs-state.json，重启后仍可查询并取回音频；重启后，未取消的排队或中断任务会用原 ID 和随机种子重新入队。切换模型或版本后需重新提交。也可以用命令行批量：<code>.venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav</code>。</p>
 <h2>字幕（Whisper）</h2>
-<div class="card"><code>POST /api/v1/subtitles</code><p>表单：<code>audio_path</code>（本机音频）或上传 <code>audio</code>；可选 <code>lang</code>（ZH / EN / JA / AR / ES）。用本机 Whisper small（CPU）识别，返回 JSON：<code>srt</code>、<code>saved_to</code>、<code>segments</code>、<code>language</code>。传 audio_path 时会在同目录另存同名 .srt。</p></div>
-<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/subtitles" -F "audio_path=D:\AI工具\index-tts\output.wav" -F "lang=ZH"
+<div class="card"><code>POST /api/v1/subtitles</code><p>表单：<code>audio_path</code>（本机音频）或上传 <code>audio</code>；可选 <code>lang</code>（Whisper 语言代码，如 ZH / EN / FR；AUTO 自动识别）和 <code>text</code>（原台词）。音频路径匹配生成历史时会自动取原台词。用本机 Whisper small（CPU）对齐时间或听写，返回 <code>srt</code>、<code>saved_to</code>、<code>segments</code>、<code>language</code>。使用本机路径时会尝试在同目录写入同名 SRT。</p></div>
+<pre>curl.exe -X POST "http://127.0.0.1:7860/api/v1/subtitles" -F "audio_path=D:\AI工具\声笺\output.wav" -F "lang=ZH"
 # 或上传： curl.exe -X POST "http://127.0.0.1:7860/api/v1/subtitles" -F "audio=@output.wav" -F "lang=ZH"</pre>
-<p>识别文字是语音识别结果，可能与原台词有出入；首次使用需要加载约 480MB 的 Whisper small 模型（已在本机缓存时无需联网）。字幕接口与生成接口共享每分钟 60 次限流。</p>
+<p>有原台词时返回原文、<code>alignment</code> 和 <code>alignment_coverage</code>。<code>script_aligned</code> 表示利用识别时间对齐，<code>script_estimated</code> 表示按音频时长估算。没有原台词时返回听写结果。首次使用需要加载约 480MB 的 Whisper small 模型。字幕接口与生成接口共享每分钟 60 次限流。字段见<a href="/help/api#srt-字幕-api">内置接口文档</a>。</p>
 <h2>限制与安全</h2>
 <ul>
 <li>单次 text 最长 4000 字符（超了 413）；单个上传音频最长 50 MB，参考音频最多 8 个、上传总量最多 100 MB。</li>
@@ -662,7 +661,7 @@ curl.exe -X POST "http://127.0.0.1:7860/api/v1/jobs/job_xxxxxxxxxxxx/cancel"</pr
 
 API_ADMIN_HTML = r'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IndexTTS API 管理台</title>
+<title>API 管理 · 声笺</title>
 ''' + API_PAGE_THEME + r'''<style>
 
 *{box-sizing:border-box}
@@ -727,7 +726,7 @@ audio{width:100%;margin-top:12px;display:none}
 @media(max-width:780px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:36px}body{padding:22px 14px 50px}}
 </style></head>
 <body><main>
-<div class="eyebrow">INDEX TTS STUDIO · API CONTROL PANEL</div>
+<div class="eyebrow">声笺 · API 管理</div>
 <h1>API 管理台</h1>
 <p class="lead">查看接口状态、调用统计，并且可以直接在线试一条语音。</p>
 <div class="statusline"><span class="badge" id="badge"><i></i><span id="badgeText">连接中…</span></span><span id="updated"></span></div>
@@ -745,7 +744,7 @@ audio{width:100%;margin-top:12px;display:none}
   <p class="note">添加第一个 Key 后会自动开启鉴权。管理页刷新时同步更新状态；管理操作仅允许本机 127.0.0.1。</p>
   <div id="keyNotice" class="warn hidden"></div>
   <div class="row" style="margin-top:12px;align-items:flex-end">
-    <div class="field"><label for="newKeyName">名称</label><input id="newKeyName" placeholder="例如：LingChat"></div>
+    <div class="field"><label for="newKeyName">名称</label><input id="newKeyName" placeholder="例如：配音工具"></div>
     <div class="field" style="flex:2"><label for="newKeyValue">手动填写 API Key（留空则自动生成）</label><input id="newKeyValue" placeholder="至少 8 位，不含空格"></div>
     <button type="button" class="primary" id="addKeyBtn">添加 Key</button>
   </div>
@@ -762,7 +761,7 @@ audio{width:100%;margin-top:12px;display:none}
   <div class="field" style="margin-top:12px">
     <label for="defOutDir">默认输出根目录（绝对路径）</label>
     <div style="display:flex;gap:10px;align-items:center">
-      <input id="defOutDir" placeholder="D:\AI工具\index-tts\data\outputs" autocomplete="off" style="flex:1;min-width:0">
+      <input id="defOutDir" placeholder="D:\AI工具\声笺\data\outputs" autocomplete="off" style="flex:1;min-width:0">
       <button type="button" id="pickOutDirBtn" style="white-space:nowrap">📁 更改</button>
     </div>
   </div>
@@ -1382,7 +1381,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 "source": source, "text": inference["text"], "lang": inference["lang"],
                 "mode": mode, "duration_factor": inference["duration_factor"],
                 "output_format": fmt, "output": str(output), "seed": seed,
-                "settings": snapshot, **metadata,
+                "settings": snapshot, "voice_preset": inference.get("voice"), **metadata,
             })
         except (OSError, ValueError, TypeError) as exc:
             print("[Studio API] history write failed: " + repr(exc), flush=True)
@@ -1622,12 +1621,6 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
     # ------------------------------------------------------------------
     job_root = studio_data / "jobs"
     job_root.mkdir(parents=True, exist_ok=True)
-    # Job state is in memory only.  Anything left over from an earlier process
-    # (including a hard shutdown) is therefore unreachable and safe to remove.
-    for stale in job_root.glob("req_*"):
-        if stale.is_dir():
-            shutil.rmtree(stale, ignore_errors=True)
-
     def _discard_job_workdir(payload: dict) -> None:
         raw = payload.get("work_dir") if isinstance(payload, dict) else None
         if not raw:
@@ -1647,6 +1640,11 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         wav_path = work_dir / "result.wav"
         fmt = str(payload["output_format"])
         try:
+            work_dir = work_dir.resolve()
+            if work_dir.parent != job_root.resolve() or not work_dir.name.startswith("req_") or not work_dir.is_dir():
+                raise RuntimeError("任务暂存目录不可用，请重新提交任务。")
+            if payload.get("model_family") != model_family or payload.get("model_revision") != model_revision:
+                raise RuntimeError("恢复任务时发现模型或版本已更换，请切回原模型后重新提交任务。")
             inference = dict(
                 spk_audio_prompt=payload["prompt_path"],
                 text=str(payload["text"]),
@@ -1680,7 +1678,20 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             snapshot = archive_generation_inputs(
                 inference, fmt, payload.get("normalize_loudness"), payload.get("trim_silence"),
             )
-            effective_seed = studio_generation.resolve_seed(payload.get("seed"))
+            effective_seed = payload["seed"]
+            receipt = work_dir / "export.json"
+            if receipt.is_file():
+                result = json.loads(receipt.read_text(encoding="utf-8"))
+                final_path = studio_output.relocated_path(studio_data, result["_file"])
+                if final_path.is_file():
+                    result["_file"] = str(final_path)
+                    record_api_generation(
+                        "job", inference, payload["mode"], fmt, final_path, effective_seed, snapshot,
+                        job_id=job_id, **payload.get("archive", {}),
+                        audio_seconds=result["audio_seconds"], elapsed_seconds=result["elapsed_seconds"],
+                    )
+                    return result
+            wav_path.unlink(missing_ok=True)
             progress(0.01, "等待 GPU")
             with inference_slot(tts, progress):
                 apply_seed(effective_seed)
@@ -1699,32 +1710,41 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             except Exception:
                 pass
             with studio_output.OUTPUT_LOCK:
-                final_path = studio_output.make_output_path(studio_data, payload.get("output_dir"), fmt)
-                studio_output.export_audio(wav_path, final_path, fmt)
-                elapsed = time.time() - started
+                folder = studio_output.result_directory(studio_data, payload["output_dir"])
+                directory = studio_output.resolve_output_dir(studio_data, str(folder))
+                final_path = directory / f"IndexTTS_{job_id}.{fmt}"
+                staged_path = directory / f".{job_id}.partial.{fmt}"
+                try:
+                    staged_path.unlink(missing_ok=True)
+                    studio_output.export_audio(wav_path, staged_path, fmt)
+                    progress(0.99, "保存音频")
+                    elapsed = time.time() - started
+                    result = {
+                        "format": fmt, "seed": effective_seed, "filename": final_path.name,
+                        "audio_seconds": None if seconds is None else round(seconds, 2),
+                        "elapsed_seconds": round(elapsed, 2),
+                        "audio_url": "/api/v1/jobs/" + job_id + "/audio", "_file": str(final_path),
+                    }
+                    receipt_temp = receipt.with_suffix(".tmp")
+                    receipt_temp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                    os.replace(receipt_temp, receipt)
+                    os.replace(staged_path, final_path)
+                finally:
+                    staged_path.unlink(missing_ok=True)
                 record_api_generation(
                     "job", inference, payload["mode"], fmt, final_path, effective_seed, snapshot,
-                    job_id=job_id, audio_seconds=None if seconds is None else round(seconds, 2),
+                    job_id=job_id, **payload.get("archive", {}),
+                    audio_seconds=None if seconds is None else round(seconds, 2),
                     elapsed_seconds=round(elapsed, 2),
                 )
             _record_call(len(str(payload["text"])), str(payload["lang"]), str(payload.get("mode", "")), seconds, elapsed)
             print("[Studio API] job " + job_id + " done: text_chars=" + str(len(str(payload["text"]))) + " elapsed_sec=" + str(round(elapsed, 1)), flush=True)
-            return {
-                "format": fmt,
-                "seed": effective_seed,
-                "filename": final_path.name,
-                "audio_seconds": None if seconds is None else round(seconds, 2),
-                "elapsed_seconds": round(elapsed, 2),
-                "audio_url": "/api/v1/jobs/" + job_id + "/audio",
-                "_file": str(final_path),
-            }
+            return result
         except JobCancelled:
             raise
         except Exception:
             _record_failure()
             raise
-        finally:
-            shutil.rmtree(str(work_dir), ignore_errors=True)
 
     try:
         if _JOB_QUEUE is not None:
@@ -1735,6 +1755,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         _run_tts_job, max_pending=MAX_PENDING_JOBS, on_discard=_discard_job_workdir,
         state_path=studio_data / "jobs-state.json",
     )
+    retained = {Path(item["work_dir"]).resolve() for item in _JOB_QUEUE.active_payloads() if item.get("work_dir")}
+    for stale in job_root.glob("req_*"):
+        if stale.is_dir() and not stale.is_symlink() and stale.resolve() not in retained:
+            _discard_job_workdir({"work_dir": str(stale)})
 
     @app.post("/api/v1/jobs", summary="提交异步语音合成任务")
     def create_job(
@@ -1768,6 +1792,9 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         seed: Optional[int] = Form(None, ge=0, le=4294967295, description="随机种子；留空每次随机，相同种子+相同输入可复现"),
         normalize_loudness: bool = Form(False, description="可选后期：峰值归一化到 -1 dBFS"),
         trim_silence: bool = Form(False, description="可选后期：裁剪首尾静音（保留 80ms 余量）"),
+        project: str = Form("", max_length=120),
+        row_id: str = Form("", max_length=40),
+        role: str = Form("", max_length=120),
     ) -> JSONResponse:
         _reject_cross_site(request)
         _check_key(request)
@@ -1854,8 +1881,14 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                     emo_path = _save_upload(emo_audio, job_dir, "emotion")
                 else:
                     emo_path = _resolve_file(emo_audio_path, "emo_audio_path", root)
+            prompt_name = prompt_path.name if prompt_path else voice if model_family == KOKORO else "文字描述"
+            if prompt_path is not None and prompt_path.parent != job_dir:
+                prompt_path = Path(shutil.copyfile(prompt_path, job_dir / ("local_prompt" + prompt_path.suffix)))
+            if emo_path is not None and emo_path.parent != job_dir:
+                emo_path = Path(shutil.copyfile(emo_path, job_dir / ("local_emotion" + emo_path.suffix)))
             payload = {
                 "text": text, "lang": lang, "mode": mode,
+                "model_family": model_family, "model_revision": model_revision,
                 "prompt_path": str(prompt_path) if prompt_path else None, "voice": voice, "ref_text": ref_text,
                 "voice_description": voice_description,
                 "voice_avoid": voice_avoid,
@@ -1863,23 +1896,28 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 "emo_vector": (list(vec) if mode == "vector" and vec is not None else None),
                 "emo_alpha": float(emo_alpha), "duration_factor": float(duration_factor),
                 "max_text_tokens_per_segment": int(max_text_tokens_per_segment),
-                "seed": (int(seed) if seed is not None else None),
+                "seed": studio_generation.resolve_seed(seed),
                 "normalize_loudness": bool(normalize_loudness), "trim_silence": bool(trim_silence),
                 "do_sample": bool(do_sample), "top_p": float(top_p), "top_k": int(top_k),
                 "temperature": float(temperature), "length_penalty": float(length_penalty),
                 "num_beams": int(num_beams), "repetition_penalty": float(repetition_penalty),
                 "max_mel_tokens": int(max_mel_tokens), "output_format": fmt,
                 "output_dir": (output_dir or ""), "work_dir": str(job_dir),
+                "archive": {key: value.strip() for key, value in (
+                    ("project", project), ("row_id", row_id), ("voice_preset", role),
+                ) if value.strip()},
             }
             summary = {
                 "text_chars": len(text), "preview": text[:60], "lang": lang, "mode": mode,
                 "output_format": fmt,
-                "prompt": prompt_path.name if prompt_path else voice if model_family == KOKORO else "文字描述",
+                "prompt": prompt_name,
             }
             try:
                 job = _JOB_QUEUE.submit(payload, summary)
             except JobQueueFull as exc:
                 raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "10"})
+            except OSError as exc:
+                raise HTTPException(status_code=503, detail="无法保存异步任务：" + str(exc)[:300]) from exc
         except Exception:
             shutil.rmtree(str(job_dir), ignore_errors=True)
             raise
@@ -1911,6 +1949,8 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             return _JOB_QUEUE.cancel(job_id)
         except JobNotFound:
             raise HTTPException(status_code=404, detail="找不到这个任务。")
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail="无法保存取消状态：" + str(exc)[:300]) from exc
 
     @app.get("/api/v1/jobs/{job_id}/audio", summary="获取异步任务生成的音频")
     def get_job_audio(job_id: str, request: Request) -> Response:
@@ -1946,6 +1986,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         audio_path: Optional[str] = Form(None),
         audio: Optional[UploadFile] = File(None),
         lang: Optional[str] = Form(None),
+        text: Optional[str] = Form(None, max_length=MAX_TEXT_CHARS),
     ) -> dict:
         _reject_cross_site(request)
         _check_key(request)
@@ -1953,8 +1994,12 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
         if (not audio_path or not audio_path.strip()) and audio is None:
             raise HTTPException(status_code=422, detail="请提供 audio_path（本机音频）或上传 audio 文件。")
         norm_lang = (lang or "").strip().upper() or None
-        if norm_lang is not None and norm_lang not in LANG_CODES:
-            raise HTTPException(status_code=422, detail="lang 必须是 ZH / EN / JA / AR / ES 之一。")
+        try:
+            studio_subtitles.normalize_language(norm_lang)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if norm_lang == "AUTO":
+            norm_lang = None
         _check_path_policy(loopback_only, audio_path, None, None)
         with tempfile.TemporaryDirectory(prefix="srt_", dir=str(tmp_root)) as td:
             if audio is not None:
@@ -1962,7 +2007,10 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
             else:
                 src = _resolve_file(audio_path, "audio_path", root)
             try:
-                result = studio_subtitles.generate_srt(src, language=norm_lang)
+                entry = studio_history.find_output(studio_data, src) if audio is None and not text else None
+                transcript = (text or (entry or {}).get("text") or "").strip()
+                options = {"transcript": transcript} if transcript else {}
+                result = studio_subtitles.generate_srt(src, language=norm_lang, **options)
             except Exception as exc:
                 print("[Studio API] subtitle failed: " + repr(exc), flush=True)
                 raise HTTPException(status_code=500, detail="Whisper 字幕生成失败: " + str(exc)[:300])
@@ -1979,6 +2027,7 @@ def register_studio_api(app: FastAPI, tts: Any, root: Path | str, host: str = "1
                 "ok": True, "srt": srt, "saved_to": saved_to,
                 "segments": result.get("segments") or [],
                 "language": result.get("language", ""),
+                **{key: result[key] for key in ("alignment", "alignment_coverage") if key in result},
             }
 
     print("[Studio API] REST API ready at http://" + host + ":" + str(port) + "/api/v1/tts", flush=True)

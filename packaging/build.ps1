@@ -1,4 +1,4 @@
-# Build the IndexTTS Studio native launcher from packaging/tts_window.py.
+﻿# Build the 声笺 native launcher from packaging/tts_window.py.
 # Requires the dedicated packaging build env (pywebview + PyInstaller).
 # Usage (from anywhere):  pwsh packaging\build.ps1
 param([switch]$SkipSign)
@@ -7,18 +7,18 @@ $packaging = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $packaging
 Set-Location -LiteralPath $root
 
-$pyinstaller = Join-Path $packaging '.buildenv\Scripts\pyinstaller.exe'
-if (-not (Test-Path -LiteralPath $pyinstaller)) {
+$buildPython = Join-Path $packaging '.buildenv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $buildPython)) {
   throw 'Missing packaging\.buildenv (PyInstaller + pywebview). See docs/studio/DEVELOPMENT.md.'
 }
 $dist = Join-Path $packaging 'dist'
 $work = Join-Path $packaging 'build'
-$target = Join-Path $root 'IndexTTS 2.5.exe'
-$built = Join-Path $dist 'IndexTTS 2.5.exe'
+$target = Join-Path $root '声笺.exe'
+$built = Join-Path $dist '声笺.exe'
 
 $env:PYTHONUTF8 = '1'
-& $pyinstaller --noconfirm --clean --onefile --windowed --log-level WARN `
-  --name 'IndexTTS 2.5' `
+& $buildPython -m PyInstaller --noconfirm --clean --onefile --windowed --log-level WARN `
+  --name '声笺' `
   --icon (Join-Path $packaging 'app.ico') `
   --version-file (Join-Path $packaging 'version_info.txt') `
   --collect-all webview `

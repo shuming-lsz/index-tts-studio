@@ -87,7 +87,7 @@ def _audio_path(data_dir, name, label):
     return str(path)
 
 
-def restore(data_dir, snapshot, model_version, text, *, revision=None):
+def check_model(snapshot, model_version, *, revision=None):
     if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
         raise ValueError("这条记录没有完整的生成设置。")
     if snapshot["model"] != str(model_version):
@@ -95,6 +95,10 @@ def restore(data_dir, snapshot, model_version, text, *, revision=None):
     saved_revision = snapshot.get("model_revision")
     if saved_revision and saved_revision != revision:
         raise ValueError(f"这条记录使用模型提交 {saved_revision[:8]}，请在模型管理切换到该版本后再试。")
+
+
+def restore(data_dir, snapshot, model_version, text, *, revision=None):
+    check_model(snapshot, model_version, revision=revision)
     reference = snapshot.get("reference")
     if not reference and model_version not in (KOKORO, *VOICE_DESIGN_MODELS):
         raise ValueError("这条记录缺少参考音色。")
@@ -116,5 +120,6 @@ def record(data_dir, *, source, text, mode, output, seed, snapshot, **metadata):
         "lang": inference.get("lang", ""),
         "duration_factor": inference.get("duration_factor", 1.0),
         "output_format": snapshot["format"], "output": str(output),
-        "seed": seed, "settings": snapshot, **metadata,
+        "seed": seed, "settings": snapshot,
+        "voice_preset": snapshot.get("voice_preset") or inference.get("voice"), **metadata,
     })

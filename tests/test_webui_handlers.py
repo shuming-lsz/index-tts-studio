@@ -78,25 +78,29 @@ def _is_skip_sentinel(value):
 
 
 def _subscripted_helpers(tree):
-    """Module-level functions whose result a caller indexes (`x = f(...)`; `x[0]`)."""
+    """Find helpers whose result a caller reads with a positional index."""
     functions = _module_functions(tree)
     helpers = {}
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
-            continue
-        target, call = node.targets[0], node.value
-        if not (isinstance(target, ast.Name) and isinstance(call, ast.Call)):
-            continue
-        if not isinstance(call.func, ast.Name) or call.func.id not in functions:
-            continue
-        for inner in ast.walk(tree):
+    for caller in functions.values():
+        pos_indexed = {
+            node.value.id for node in ast.walk(caller)
+            if isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and isinstance(node.slice, ast.Constant)
+            and type(node.slice.value) is int
+        }
+        for node in ast.walk(caller):
+            if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+                continue
+            target, call = node.targets[0], node.value
             if (
-                isinstance(inner, ast.Subscript)
-                and isinstance(inner.value, ast.Name)
-                and inner.value.id == target.id
+                isinstance(target, ast.Name)
+                and target.id in pos_indexed
+                and isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id in functions
             ):
                 helpers[call.func.id] = functions[call.func.id]
-                break
     return helpers
 
 

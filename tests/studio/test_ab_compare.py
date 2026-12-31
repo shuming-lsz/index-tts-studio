@@ -13,6 +13,6 @@ def test_webui_shares_history_selection_between_reuse_and_compare():
         "outputs=[ab_note] + ab_slot_audios)",
         "load_history, inputs=[history_picker]",
         "for event in (gen_event, replay_event):",
-        "refresh_history, inputs=[history_picker], outputs=[history_picker, history_note]",
+        "refresh_history, inputs=history_refresh_inputs, outputs=[history_picker, history_note]",
     ):
         assert token in source, token

@@ -91,6 +91,45 @@ def test_subtitle_endpoint_accepts_upload(studio, wav_factory, monkeypatch):
 def test_webui_wires_subtitle_button():
     source = (Path(__file__).resolve().parents[2] / "webui.py").read_text(encoding="utf-8")
     assert "def make_subtitle(" in source
-    assert "generate_result_subtitle, inputs=[result_path, result_language]" in source
-    assert "status, text = make_subtitle(path, language)" in source
+    assert "generate_result_subtitle, inputs=[result_path, result_language, result_transcript]" in source
+    assert "status, text = make_subtitle(path, language, transcript)" in source
     assert "studio_subtitles.generate_srt(" in source
+
+
+
+def test_script_subtitle_keeps_edited_words_and_uses_whisper_word_times(tmp_path, wav_factory):
+    from studio.subtitles import generate_srt
+
+    class Recognizer:
+        def transcribe(self, audio, **kwargs):
+            assert kwargs["word_timestamps"] is True
+            return {"language": "zh", "segments": [{
+                "start": 0.25, "end": 2.5, "text": "这里是小王。请报到。",
+                "words": [{"word": "这里是小王。", "start": 0.25, "end": 0.9},
+                          {"word": "请报到。", "start": 1.8, "end": 2.5}],
+            }]}
+
+    audio = wav_factory(tmp_path / "voice.wav", seconds=3)
+    result = generate_srt(audio, language="ZH", model=Recognizer(), transcript="这里是小汪。请报到。")
+    assert result["alignment"] == "script_aligned"
+    assert "这里是小汪。" in result["srt"] and "小王" not in result["srt"]
+    assert result["segments"][0]["start"] == 0.25
+    assert result["segments"][1]["start"] == 1.8
+
+
+
+def test_subtitle_api_accepts_french_and_auto(studio, wav_factory, monkeypatch):
+    source = wav_factory(studio.root / "french.wav")
+    received = []
+
+    def generate(path, *, language=None, transcript=None):
+        received.append((language, transcript))
+        return {"srt": "Bonjour", "language": "fr"}
+
+    monkeypatch.setattr(studio.api.studio_subtitles, "generate_srt", generate)
+    for language in ("FR", "AUTO"):
+        reply = studio.local.post("/api/v1/subtitles", data={
+            "audio_path": str(source), "lang": language, "text": "Bonjour",
+        })
+        assert reply.status_code == 200, reply.text
+    assert received == [("FR", "Bonjour"), (None, "Bonjour")]

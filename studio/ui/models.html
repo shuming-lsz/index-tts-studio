@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>模型管理 · IndexTTS Studio</title>
+<title>模型管理 · 声笺</title>
 <script>
   (() => {
     const systemTheme = matchMedia("(prefers-color-scheme: dark)");
@@ -430,15 +430,20 @@
     const next = state.selected;
     setText($("#model-download-dir"), state.download_dir || "无法读取模型下载位置");
     home.hidden = !current || window !== window.top;
+    const hasInstalled = state.models.some((model) => model.installed.length);
     running.textContent = current
       ? "正在使用 " + current.name + " · " + revisionOf(current.revision)
-      : "合成模型尚未就绪。可在此下载或选择本机权重。";
+      : hasInstalled
+        ? "已检测到本机模型。请选择启动时使用的版本。"
+        : "本机还没有可用模型。首次使用推荐下载 IndexTTS 2.5。";
     const nextModel = state.models.find((model) => model.version === next.version);
     selected.textContent = nextModel?.installed.includes(next.revision)
       ? "下次启动使用 " + nextModel.name + " · " + revisionOf(next.revision)
         + (current?.version === next.version && current?.revision === next.revision
-          ? "" : "。完成当前工作后，请退出并重新启动 Studio。")
-      : "下载完成后，选择一个版本并重新启动 Studio。";
+          ? "" : "。请退出并重新启动声笺。")
+      : hasInstalled
+        ? "点击「设为下次启动模型」，然后重新打开声笺。"
+        : "下载完成后，点击「设为下次启动模型」，然后重新打开声笺。";
     warning.textContent = state.startup_error;
     const config = state.voice_design;
     const designSummary = $("#selected-design");
@@ -468,6 +473,7 @@
         if (action === "download") {
           button.textContent = paused.has(model.version) ? "继续下载"
             : latestInstalled ? "已安装最新版" : (model.installed.length ? "下载更新" : "下载模型");
+          button.classList.toggle("primary", !!current || hasInstalled || model.version === "2.5");
         }
         button.dataset.focusKey = model.version + action;
         button.hidden = action === "runtime" && (model.runtime_ready || !model.installed.length);

@@ -1,4 +1,17 @@
-# 干净 Windows 电脑验收指南（0.1.4）
+# 干净 Windows 验收指南
+
+## 声笺 1.0 轻量版
+
+使用未安装声笺的 Windows 10/11 x64 电脑或虚拟机，记录系统版本、安装包 SHA-256 和实际结果。从 [GitHub Release](https://github.com/shuming-lsz/index-tts-studio/releases/tag/v1.0) 获取安装包和 [SHA-256 校验文件](https://github.com/shuming-lsz/index-tts-studio/releases/download/v1.0/SHA256SUMS.txt)。
+
+1. 运行轻量版安装程序，检查开始菜单入口，并确认安装目录尚无 `.venv`、`checkpoints` 和模型数据。
+2. 从开始菜单启动。缺少 Microsoft Visual C++ x64 运行库时，确认软件在下载 Python 依赖前给出微软官方入口。安装运行库并重启后，检查运行依赖的联网提示和下载过程。
+3. 环境就绪后，确认工作台直接打开「模型管理」。下载所选模型，设为下次启动模型并重启。在支持该模型的硬件上生成一段语音，检查播放与导出。
+4. 卸载后核对启动入口已移除，模型和用户数据仍可供重装使用。记录 Windows 对证书的信任状态。
+
+虚拟机可单独记录安装、启动提示和模型管理结果。真实 GPU 合成以提供受支持显卡和驱动的环境实测为准。
+
+## 历史 0.1.4 便携版
 
 这份指南对应 `scripts\clean_machine_acceptance.py` / `scripts\clean_machine_acceptance.cmd`。它是 0.1.4 发布后的验收辅助，**不在 0.1.4 ZIP 内**；先把这两个文件复制到解压目录的 `scripts\` 再运行。
 

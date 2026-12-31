@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Submit a text file (one line = one clip) through the async job API.
+r"""Submit a text file or a multi-role Studio CSV through the async job API.
 
 Usage (after the Studio window/server is running):
     .venv\Scripts\python.exe scripts\batch_tts.py lines.txt --prompt examples\voice_03.wav
@@ -19,6 +19,11 @@ from pathlib import Path
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio.batch import read_script
+
 TERMINAL = {"succeeded", "failed", "canceled"}
 
 
@@ -42,13 +47,108 @@ def _wait_job(session, base, job_id, headers, timeout):
     raise TimeoutError("job did not finish in " + str(timeout) + " seconds: " + job_id)
 
 
+def _role_mappings(values, option, convert):
+    roles = {}
+    for item in values:
+        role, separator, value = item.partition("=")
+        role, value = role.strip(), value.strip()
+        if not separator or not role or not value or role in roles:
+            raise ValueError(f"{option} expects a unique ROLE=VALUE for each role: {item}")
+        roles[role] = convert(value)
+    return roles
+
+
+def _audio_path(value):
+    path = Path(value).expanduser().resolve()
+    if not path.is_file():
+        raise ValueError(f"Audio file not found: {path}")
+    return str(path)
+
+
+def _input_rows(args):
+    path = Path(args.text_file)
+    if path.suffix.lower() == ".csv":
+        return read_script(path), True
+    rows = [{"text": line.strip()} for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    if not rows:
+        raise ValueError(f"No non-empty lines in {path}")
+    return rows, False
+
+
+def _payloads(args):
+    rows, script = _input_rows(args)
+    prompts = _role_mappings(args.role_prompt, "--role-prompt", _audio_path)
+    voices = _role_mappings(args.role_voice, "--role-voice", str)
+    if prompts.keys() & voices.keys():
+        raise ValueError("A role must use either --role-prompt or --role-voice.")
+    if not script and (prompts or voices):
+        raise ValueError("Role mappings require a CSV input.")
+    if args.prompt and args.voice:
+        raise ValueError("Use --prompt for a reference recording or --voice for a built-in voice.")
+    prompt = _audio_path(args.prompt) if args.prompt else None
+    emotion_path = _audio_path(args.emo_audio) if args.emo_audio else None
+    if args.emotion_mode == "reference" and not emotion_path:
+        raise ValueError("--emotion-mode reference requires --emo-audio.")
+    if args.emotion_mode == "vector" and not args.emo_vector:
+        raise ValueError("--emotion-mode vector requires --emo-vector.")
+    if emotion_path and args.emotion_mode != "reference":
+        raise ValueError("--emo-audio requires --emotion-mode reference.")
+    project = args.project if args.project is not None else (Path(args.text_file).stem if script else "")
+    shared = {"emotion_mode": args.emotion_mode, "output_format": args.output_format,
+              "duration_factor": args.duration_factor}
+    for key, value in (("emo_vector", args.emo_vector), ("emo_audio_path", emotion_path),
+                       ("output_dir", args.output_dir), ("project", project)):
+        if value:
+            shared[key] = value
+    payloads = []
+    for row in rows:
+        role = row.get("role")
+        payload = {**shared, "text": row["text"]}
+        lang = row.get("lang") or args.lang
+        if lang:
+            payload["lang"] = lang.upper()
+        if role in prompts:
+            payload["prompt_audio_path"] = prompts[role]
+        elif role in voices:
+            payload["voice"] = voices[role]
+        elif prompt:
+            payload["prompt_audio_path"] = prompt
+        elif args.voice:
+            payload["voice"] = args.voice
+        else:
+            raise ValueError(f"No voice mapping for role {role}." if role else "Provide --prompt or --voice.")
+        if script:
+            payload.update(role=role, row_id=row["id"])
+        payloads.append(payload)
+    return payloads
+
+
+def _download_path(directory, result, payload, job_id):
+    row_id = payload.get("row_id")
+    format_name = payload["output_format"]
+    if not row_id:
+        return directory / Path(result.get("filename") or f"{job_id}.{format_name}").name
+    base = f"台词_{row_id}"
+    target = directory / f"{base}.{format_name}"
+    take = 1
+    while target.exists():
+        take += 1
+        target = directory / f"{base}.v{take}.{format_name}"
+    return target
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Batch text-to-speech through IndexTTS Studio jobs API")
-    parser.add_argument("text_file", help="UTF-8 text file, one non-empty line = one clip")
-    parser.add_argument("--prompt", required=True, help="reference voice audio path")
-    parser.add_argument("--lang", default="ZH", choices=["ZH", "EN", "JA", "AR", "ES"])
+    parser.add_argument("text_file", help="UTF-8 line list or CSV with id,role,text and optional lang")
+    parser.add_argument("--prompt", help="default reference voice audio path")
+    parser.add_argument("--voice", help="default built-in voice code")
+    parser.add_argument("--role-prompt", action="append", default=[], metavar="ROLE=PATH")
+    parser.add_argument("--role-voice", action="append", default=[], metavar="ROLE=CODE")
+    parser.add_argument("--project", help="history project name; defaults to the CSV filename")
+    parser.add_argument("--lang", help="language code supported by the current model")
     parser.add_argument("--emotion-mode", default="same", choices=["same", "vector", "reference"])
     parser.add_argument("--emo-vector", default="", help='e.g. {"happy":0.8} (for vector mode)')
+    parser.add_argument("--emo-audio", help="emotion reference audio path (for reference mode)")
     parser.add_argument("--output-format", default="wav", choices=["wav", "mp3", "flac"])
     parser.add_argument("--output-dir", default="")
     parser.add_argument("--duration-factor", default="1.0")
@@ -58,14 +158,10 @@ def main(argv=None) -> int:
     parser.add_argument("--timeout", type=float, default=600.0)
     args = parser.parse_args(argv)
 
-    text_path = Path(args.text_file)
-    lines = [line.strip() for line in text_path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
-    if not lines:
-        print("No non-empty lines in " + str(text_path))
-        return 2
-    prompt = Path(args.prompt).expanduser().resolve()
-    if not prompt.is_file():
-        print("Prompt audio not found: " + str(prompt))
+    try:
+        payloads = _payloads(args)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
         return 2
 
     base = args.base_url.rstrip("/")
@@ -75,17 +171,10 @@ def main(argv=None) -> int:
         download_dir.mkdir(parents=True, exist_ok=True)
     session = requests.Session()
     failed = 0
-    for idx, text in enumerate(lines, 1):
-        payload = {
-            "text": text, "prompt_audio_path": str(prompt), "lang": args.lang,
-            "emotion_mode": args.emotion_mode, "output_format": args.output_format,
-            "duration_factor": args.duration_factor,
-        }
-        if args.emo_vector:
-            payload["emo_vector"] = args.emo_vector
-        if args.output_dir:
-            payload["output_dir"] = args.output_dir
-        print("[%d/%d] %s" % (idx, len(lines), text[:60].replace("\n", " ")), flush=True)
+    for idx, payload in enumerate(payloads, 1):
+        prefix = f"{payload['row_id']} · {payload['role']} · " if "row_id" in payload else ""
+        preview = payload["text"][:60].replace("\n", " ")
+        print(f"[{idx}/{len(payloads)}] {prefix}{preview}", flush=True)
         response = session.post(base + "/api/v1/jobs", data=payload, headers=headers, timeout=60)
         if response.status_code == 429:
             print("  queue full, waiting 10s and retrying...", flush=True)
@@ -112,13 +201,13 @@ def main(argv=None) -> int:
         if download_dir is not None:
             audio = session.get(base + str(result.get("audio_url", "")), headers=headers, timeout=120)
             if audio.status_code == 200:
-                target = download_dir / str(result.get("filename", job_id + "." + args.output_format))
+                target = _download_path(download_dir, result, payload, job_id)
                 target.write_bytes(audio.content)
                 print("  saved: " + str(target))
             else:
                 print("  download failed: HTTP " + str(audio.status_code))
                 failed += 1
-    print("Done: " + str(len(lines) - failed) + "/" + str(len(lines)) + " jobs succeeded.")
+    print(f"Done: {len(payloads) - failed}/{len(payloads)} jobs succeeded.")
     return 0 if failed == 0 else 1
 
 
