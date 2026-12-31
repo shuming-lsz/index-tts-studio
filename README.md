@@ -7,9 +7,9 @@
 <p align="center"><strong>Windows 本地 AI 配音工作台</strong></p>
 
 <p align="center">
-  <a href="https://github.com/shuming-lsz/index-tts-studio/releases/download/v1.0/Shengjian-Lite-Setup-1.0.exe"><strong>下载声笺 1.0</strong></a>
-  · <a href="https://github.com/shuming-lsz/index-tts-studio/releases/tag/v1.0">发布说明</a>
-  · <a href="https://github.com/shuming-lsz/index-tts-studio/releases/download/v1.0/SHA256SUMS.txt">SHA-256 校验文件</a>
+  <a href="https://github.com/shuming-lsz/shengjian/releases/download/v1.0/Shengjian-Lite-Setup-1.0.exe"><strong>下载声笺 1.0</strong></a>
+  · <a href="https://github.com/shuming-lsz/shengjian/releases/tag/v1.0">发布说明</a>
+  · <a href="https://github.com/shuming-lsz/shengjian/releases/download/v1.0/SHA256SUMS.txt">SHA-256 校验文件</a>
 </p>
 
 <p align="center">Windows 10 / 11 x64 · 轻量安装包约 104 MiB · 模型按需下载</p>
@@ -198,8 +198,8 @@ curl.exe --fail "http://127.0.0.1:7870/api/v1/tts" `
 在纯英文路径下使用 uv 拉取 Python 依赖。进入源码目录后启动工作台。
 
 ```powershell
-git clone https://github.com/shuming-lsz/index-tts-studio.git
-cd index-tts-studio
+git clone https://github.com/shuming-lsz/shengjian.git
+cd shengjian
 uv run --extra webui webui.py
 ```
 
@@ -207,7 +207,7 @@ uv run --extra webui webui.py
 
 </details>
 
-使用中遇到问题，可提交 [GitHub Issue](https://github.com/shuming-lsz/index-tts-studio/issues/new)，附上声笺版本、Windows 版本、模型名称、复现步骤和相关报错。原名 **IndexTTS Studio** 的旧版仍可在 [历史便携版说明](docs/studio/0.1.5便携版说明.md) 和 [Release 归档](https://github.com/shuming-lsz/index-tts-studio/releases) 中找到。
+使用中遇到问题，可提交 [GitHub Issue](https://github.com/shuming-lsz/shengjian/issues/new)，附上声笺版本、Windows 版本、模型名称、复现步骤和相关报错。原名 **IndexTTS Studio** 的旧版仍可在 [历史便携版说明](docs/studio/0.1.5便携版说明.md) 和 [Release 归档](https://github.com/shuming-lsz/shengjian/releases) 中找到。
 
 ## 上游与许可
 

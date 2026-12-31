@@ -264,7 +264,7 @@ CPU 测试全部使用 `tmp_path`，不会往真实 `data/` 写东西。真实�
 - 新增 `.github/workflows/studio-ci.yml`：Windows 上的 Studio CPU 测试，触发 `push` 的 `main` / `studio` 分支、`pull_request` 与手动运行；使用 GitHub runner 可用的 Python 3.11.9、`uv run --extra test --extra webui pytest tests/studio -q`（首次运行发现 setup-python 无 Windows 3.11.13，已从 3.11.13 调整到 3.11.9）。真实模型 E2E 仍保持默认 skip，不进入普通 CI。
 - `tests/studio/test_launcher.py`：`find_root` 测试不再依赖本机未入库的 `.venv`，改为在临时目录构造迷你 checkout，使干净 CI 检出也能通过。
 - 源码态结果：**65 passed, 2 skipped**；干净 git worktree（不含 `.venv`、`runtime/`、`checkpoints/`）同样 **65 passed, 2 skipped**。
-- GitHub Actions 已实际通过：Studio CI / Studio Windows CPU tests 运行 [52237221769](https://github.com/shuming-lsz/index-tts-studio/actions/runs/52237221769)（提交 `6cb6d40`）成功，runner 日志为 **65 passed, 2 skipped, 4 warnings in 32.48s**。首次运行 52237094710 因 setup-python 找不到 Windows 的 3.11.13 而失败，已改为 3.11.9。
+- GitHub Actions 已实际通过：Studio CI / Studio Windows CPU tests 运行 [52237221769](https://github.com/shuming-lsz/shengjian/actions/runs/52237221769)（提交 `6cb6d40`）成功，runner 日志为 **65 passed, 2 skipped, 4 warnings in 32.48s**。首次运行 52237094710 因 setup-python 找不到 Windows 的 3.11.13 而失败，已改为 3.11.9。
 - 旧 0.1.1 ZIP 未包含这次限流修复与 CI 文件；已由下节 0.1.2 重打并替代，旧 ZIP 已删除。
 
 ## 2026-12-28 0.1.2 便携包重打

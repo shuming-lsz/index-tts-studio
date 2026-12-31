@@ -4,7 +4,7 @@
 
 ## 声笺 1.0 轻量版
 
-- Windows x64 安装包约 104 MiB。[GitHub Release](https://github.com/shuming-lsz/index-tts-studio/releases/tag/v1.0) · [安装包](https://github.com/shuming-lsz/index-tts-studio/releases/download/v1.0/Shengjian-Lite-Setup-1.0.exe) · [SHA-256 校验文件](https://github.com/shuming-lsz/index-tts-studio/releases/download/v1.0/SHA256SUMS.txt)
+- Windows x64 安装包约 104 MiB。[GitHub Release](https://github.com/shuming-lsz/shengjian/releases/tag/v1.0) · [安装包](https://github.com/shuming-lsz/shengjian/releases/download/v1.0/Shengjian-Lite-Setup-1.0.exe) · [SHA-256 校验文件](https://github.com/shuming-lsz/shengjian/releases/download/v1.0/SHA256SUMS.txt)
 - 首次打开「声笺轻量版」后，确认联网准备运行依赖。应用会检查本机模型。缺少模型时，在「模型管理」中下载 IndexTTS 2.5 或其他所需模型，点「设为下次启动模型」，然后重新打开声笺。
 - 安装和启动细节见[使用说明](使用说明.md#windows-轻量版)，接口用法见[接口文档](接口文档.md)。
 

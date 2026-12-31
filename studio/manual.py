@@ -26,7 +26,7 @@ _PAGES = {
     "quality": "evals/quality/README.md",
 }
 _PAGE_ROUTES = {path: f"/help/{page}" for page, path in _PAGES.items()}
-_SOURCE_URL = "https://github.com/shuming-lsz/index-tts-studio/blob/studio/"
+_SOURCE_URL = "https://github.com/shuming-lsz/shengjian/blob/studio/"
 
 
 def _link_destination(href: str, source: PurePosixPath) -> str:

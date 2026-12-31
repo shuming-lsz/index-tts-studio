@@ -2,7 +2,7 @@
 ================================================
 
 本说明供从完整便携包启动时使用。1.0 轻量安装包见
-https://github.com/shuming-lsz/index-tts-studio/releases/tag/v1.0
+https://github.com/shuming-lsz/shengjian/releases/tag/v1.0
 
 使用方法：
   1. 把 ZIP 内的整个文件夹解压到有约 20GB 可用空间的磁盘，例如

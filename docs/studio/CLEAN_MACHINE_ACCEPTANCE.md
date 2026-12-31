@@ -2,7 +2,7 @@
 
 ## 声笺 1.0 轻量版
 
-使用未安装声笺的 Windows 10/11 x64 电脑或虚拟机，记录系统版本、安装包 SHA-256 和实际结果。从 [GitHub Release](https://github.com/shuming-lsz/index-tts-studio/releases/tag/v1.0) 获取安装包和 [SHA-256 校验文件](https://github.com/shuming-lsz/index-tts-studio/releases/download/v1.0/SHA256SUMS.txt)。
+使用未安装声笺的 Windows 10/11 x64 电脑或虚拟机，记录系统版本、安装包 SHA-256 和实际结果。从 [GitHub Release](https://github.com/shuming-lsz/shengjian/releases/tag/v1.0) 获取安装包和 [SHA-256 校验文件](https://github.com/shuming-lsz/shengjian/releases/download/v1.0/SHA256SUMS.txt)。
 
 1. 运行轻量版安装程序，检查开始菜单入口，并确认安装目录尚无 `.venv`、`checkpoints` 和模型数据。
 2. 从开始菜单启动。缺少 Microsoft Visual C++ x64 运行库时，确认软件在下载 Python 依赖前给出微软官方入口。安装运行库并重启后，检查运行依赖的联网提示和下载过程。
