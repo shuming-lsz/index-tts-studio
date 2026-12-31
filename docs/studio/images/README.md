@@ -1,6 +1,25 @@
-# README 图例说明
+# README 配图
 
-这组图是给仓库首页的功能图例，和 `README.md` 里六个功能小节一一对应：
+## 声笺 1.0 界面截图
+
+仓库首页使用 1.0 的界面截图配合操作说明。批次、音色素材和历史使用「街角小店」演示数据。
+
+| 图片 | 内容 |
+| --- | --- |
+| `workbench-1.0.png` | 生成页总览 |
+| `emotion-controls-1.0.png` | 情感控制与八维情感向量 |
+| `voice-profiles-1.0.png` | 音色档案与素材库 |
+| `voice-design-1.0.png` | 音色指令、试听和保存档案 |
+| `batch-production-1.0.png` | 多角色批次、台词状态与逐句处理 |
+| `subtitle-timeline-1.0.png` | SRT 批次的时间轴导出 |
+| `history-comparison-1.0.png` | 生成历史与多版本对比试听 |
+| `model-manager-1.0.png` | 模型状态、下载和选择入口 |
+| `api-console-1.0.png` | API 服务状态与 Key 管理 |
+| `manual-1.0.png` | 内置技术手册与左侧目录 |
+
+## 历史图例
+
+以下图例用于旧版 README。
 
 | 图片 | 对应小节 | 说明 |
 |---|---|---|
